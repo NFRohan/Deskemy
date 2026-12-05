@@ -230,6 +230,8 @@ pub struct TrackSummary {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
+    /// Its study plan, if it has one.
+    pub plan: Option<TrackPlan>,
     /// Its header image (a file in the thumbnail cache), if one was picked.
     pub header_path: Option<String>,
     pub course_count: i64,
@@ -250,12 +252,38 @@ pub struct TrackCourse {
     pub remaining_seconds: f64,
 }
 
+/// A track's study plan: finish by a date. The day's start is what was left
+/// of the track when the day began (taken before anything's ticked off that
+/// day), so the day's progress is that less what's left now.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TrackPlan {
+    /// The date to finish by, local, "YYYY-MM-DD".
+    pub target_date: String,
+    /// The day the start below was taken ("YYYY-MM-DD"), if one was.
+    pub day: Option<String>,
+    /// At that day's start: seconds of known duration, and lectures, not done.
+    pub day_left: f64,
+    pub day_lectures: i64,
+}
+
+/// A lecture of a track not done yet, in the track's order.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrackLecture {
+    pub id: String,
+    pub title: String,
+    pub course_title: String,
+    /// Seconds; 0 when unknown.
+    pub duration: f64,
+}
+
 /// A track plus its ordered courses, for the track detail page.
 #[derive(Debug, Clone, Serialize)]
 pub struct TrackDetail {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
+    /// Its study plan, if it has one.
+    pub plan: Option<TrackPlan>,
     /// Its header image (a file in the thumbnail cache), if one was picked.
     pub header_path: Option<String>,
     pub courses: Vec<TrackCourse>,

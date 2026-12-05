@@ -4,7 +4,8 @@
 use crate::db::{new_id, now};
 use crate::domain::{
     Attachment, Bookmark, BookmarkDetail, CourseDetail, CoursePrefs, CourseSummary, DayActivity, HistoryEntry,
-    Lecture, LibraryStats, Section, SearchHit, SubtitleHit, TrackCourse, TrackDetail, TrackSummary,
+    Lecture, LibraryStats, Section, SearchHit, SubtitleHit, TrackCourse, TrackDetail, TrackLecture, TrackPlan,
+    TrackSummary,
 };
 use crate::error::{DeskemyError, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -1442,6 +1443,9 @@ pub fn save_progress(
     position_seconds: f64,
     completed: bool,
 ) -> Result<()> {
+    // Before a lecture can be ticked off: what's left of each planned track
+    // as the day began.
+    note_plan_day(conn)?;
     conn.execute(
         "INSERT INTO progress (lecture_id, position_seconds, completed, last_watched_at)
          VALUES (?1, ?2, ?3, ?4)
@@ -1456,6 +1460,7 @@ pub fn save_progress(
 
 /// Manually set a lecture's completed flag (allows un-marking, unlike save_progress).
 pub fn set_completed(conn: &Connection, lecture_id: &str, completed: bool) -> Result<()> {
+    note_plan_day(conn)?;
     conn.execute(
         "INSERT INTO progress (lecture_id, position_seconds, completed, last_watched_at)
          VALUES (?1, 0, ?2, ?3)
@@ -1608,7 +1613,8 @@ pub fn list_tracks(conn: &Connection) -> Result<Vec<TrackSummary>> {
                     (SELECT COUNT(*) FROM lectures l JOIN progress p ON p.lecture_id = l.id
                       WHERE l.course_id = c.id AND p.completed = 1)
                 ), 0) AS completed_lectures,
-                t.header_path
+                t.header_path,
+                t.target_date, t.plan_day, t.plan_day_left, t.plan_day_lectures
            FROM tracks t
            LEFT JOIN track_courses tc ON tc.track_id = t.id
            LEFT JOIN courses c ON c.id = tc.course_id
@@ -1625,6 +1631,7 @@ pub fn list_tracks(conn: &Connection) -> Result<Vec<TrackSummary>> {
                 total_lectures: r.get(4)?,
                 completed_lectures: r.get(5)?,
                 header_path: r.get(6)?,
+                plan: plan_from(r, 7)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1635,7 +1642,9 @@ pub fn list_tracks(conn: &Connection) -> Result<Vec<TrackSummary>> {
 pub fn get_track(conn: &Connection, id: &str) -> Result<Option<TrackDetail>> {
     let base = conn
         .query_row(
-            "SELECT id, name, description, header_path FROM tracks WHERE id = ?1",
+            "SELECT id, name, description, header_path,
+                    target_date, plan_day, plan_day_left, plan_day_lectures
+               FROM tracks WHERE id = ?1",
             params![id],
             |r| {
                 Ok((
@@ -1643,11 +1652,12 @@ pub fn get_track(conn: &Connection, id: &str) -> Result<Option<TrackDetail>> {
                     r.get::<_, String>(1)?,
                     r.get::<_, Option<String>>(2)?,
                     r.get::<_, Option<String>>(3)?,
+                    plan_from(r, 4)?,
                 ))
             },
         )
         .optional()?;
-    let Some((tid, name, description, header_path)) = base else {
+    let Some((tid, name, description, header_path, plan)) = base else {
         return Ok(None);
     };
 
@@ -1680,6 +1690,7 @@ pub fn get_track(conn: &Connection, id: &str) -> Result<Option<TrackDetail>> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(Some(TrackDetail {
+        plan,
         header_path,
         id: tid,
         name,
@@ -1735,21 +1746,120 @@ pub fn add_course_to_track(conn: &Connection, track_id: &str, course_id: &str) -
         params![track_id],
         |r| r.get(0),
     )?;
-    conn.execute(
+    note_plan_day(conn)?;
+    let added = conn.execute(
         "INSERT OR IGNORE INTO track_courses (track_id, course_id, position)
          VALUES (?1, ?2, ?3)",
         params![track_id, course_id, position],
     )?;
+    if added > 0 {
+        shift_plan_day(conn, track_id, course_id, 1.0)?;
+    }
     Ok(())
 }
 
 /// Remove a course from a track.
 pub fn remove_course_from_track(conn: &Connection, track_id: &str, course_id: &str) -> Result<()> {
-    conn.execute(
+    note_plan_day(conn)?;
+    let removed = conn.execute(
         "DELETE FROM track_courses WHERE track_id = ?1 AND course_id = ?2",
         params![track_id, course_id],
     )?;
+    if removed > 0 {
+        shift_plan_day(conn, track_id, course_id, -1.0)?;
+    }
     Ok(())
+}
+
+/// A study plan from its columns, starting at `at`: target_date, plan_day,
+/// plan_day_left, plan_day_lectures. None without a target date.
+fn plan_from(r: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<TrackPlan>> {
+    let Some(target_date) = r.get::<_, Option<String>>(at)? else { return Ok(None) };
+    Ok(Some(TrackPlan {
+        target_date,
+        day: r.get(at + 1)?,
+        day_left: r.get::<_, Option<f64>>(at + 2)?.unwrap_or(0.0),
+        day_lectures: r.get::<_, Option<i64>>(at + 3)?.unwrap_or(0),
+    }))
+}
+
+/// The lectures of a track not done yet ("FROM track_courses tc ..." with
+/// tc.track_id to fill in): their known seconds, and how many.
+const TRACK_LEFT: &str = "FROM track_courses tc
+       JOIN lectures l ON l.course_id = tc.course_id
+       LEFT JOIN progress p ON p.lecture_id = l.id
+      WHERE COALESCE(p.completed, 0) = 0";
+
+/// The start of today for every planned track that hasn't one yet: what's
+/// left of it now. Called before anything is ticked off, and before a track
+/// is shown, so the day's progress is measured from the day's beginning.
+pub fn note_plan_day(conn: &Connection) -> Result<()> {
+    conn.execute(
+        &format!(
+            "UPDATE tracks SET
+                 plan_day = date('now','localtime'),
+                 plan_day_left = (SELECT COALESCE(SUM(l.duration), 0) {TRACK_LEFT} AND tc.track_id = tracks.id),
+                 plan_day_lectures = (SELECT COUNT(*) {TRACK_LEFT} AND tc.track_id = tracks.id)
+              WHERE target_date IS NOT NULL
+                AND (plan_day IS NULL OR plan_day <> date('now','localtime'))"
+        ),
+        [],
+    )?;
+    Ok(())
+}
+
+/// A course came into (`sign` 1) or left (-1) a planned track today: today's
+/// start takes in (or lets go of) what's left of it, so the day's progress
+/// stays what was watched.
+fn shift_plan_day(conn: &Connection, track_id: &str, course_id: &str, sign: f64) -> Result<()> {
+    conn.execute(
+        "UPDATE tracks SET
+             plan_day_left = MAX(0, plan_day_left + ?3 * (SELECT COALESCE(SUM(l.duration), 0)
+                 FROM lectures l LEFT JOIN progress p ON p.lecture_id = l.id
+                WHERE l.course_id = ?2 AND COALESCE(p.completed, 0) = 0)),
+             plan_day_lectures = MAX(0, plan_day_lectures + CAST(?3 AS INTEGER) * (SELECT COUNT(*)
+                 FROM lectures l LEFT JOIN progress p ON p.lecture_id = l.id
+                WHERE l.course_id = ?2 AND COALESCE(p.completed, 0) = 0))
+          WHERE id = ?1 AND plan_day = date('now','localtime')",
+        params![track_id, course_id, sign],
+    )?;
+    Ok(())
+}
+
+/// Set (Some: "YYYY-MM-DD") or clear a track's finish-by date. A new plan
+/// starts its day now; a changed date keeps the day's start, so what was
+/// already watched today still counts.
+pub fn set_track_target(conn: &Connection, id: &str, target_date: Option<&str>) -> Result<()> {
+    conn.execute(
+        "UPDATE tracks SET
+             target_date = ?2,
+             plan_day = CASE WHEN ?2 IS NULL OR target_date IS NULL THEN NULL ELSE plan_day END
+          WHERE id = ?1",
+        params![id, target_date],
+    )?;
+    note_plan_day(conn)
+}
+
+/// A track's lectures not done yet, in its order (course, section, lecture),
+/// up to `limit`.
+pub fn track_lectures_left(conn: &Connection, track_id: &str, limit: i64) -> Result<Vec<TrackLecture>> {
+    let mut stmt = conn.prepare(
+        "SELECT l.id, l.title, c.title, COALESCE(l.duration, 0)
+           FROM track_courses tc
+           JOIN courses c ON c.id = tc.course_id
+           JOIN lectures l ON l.course_id = tc.course_id
+           JOIN sections s ON s.id = l.section_id
+           LEFT JOIN progress p ON p.lecture_id = l.id
+          WHERE tc.track_id = ?1 AND COALESCE(p.completed, 0) = 0
+          ORDER BY tc.position, s.position, l.position
+          LIMIT ?2",
+    )?;
+    let rows = stmt
+        .query_map(params![track_id, limit], |r| {
+            Ok(TrackLecture { id: r.get(0)?, title: r.get(1)?, course_title: r.get(2)?, duration: r.get(3)? })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// Rewrite the course order within a track from the given full ordering. Ids not

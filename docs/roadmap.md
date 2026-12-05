@@ -244,8 +244,8 @@ File dialogs use rfd's default backend, the XDG desktop portal (no GTK).
 ## Feature ideas
 
 Priority (2.1): manual resource pairing, the PDF viewer, drag & drop import.
-Later: the transcript panel (needs a lot of design). Held: study plan,
-command palette.
+Later: the transcript panel (needs a lot of design). Held: command
+palette.
 
 - [x] **Manual resource pairing** — in [2.1](#21). Later, maybe: from the
   player's Resources panel too, and by dragging a resource onto a lecture.
@@ -265,9 +265,14 @@ command palette.
 - [x] **Drag & drop / batch import** — in [2.1](#21). Later, maybe: keep a
   dropped folder of courses as a library root, so courses added to it import
   themselves (needs a place in Settings to list and remove roots).
-- **Study plan** (held) — pick a finish date for a course; it works out the daily
-  minutes and shows "today: 2 lectures, 25 min" on the library, building on the
-  daily goal and streaks.
+- [x] **Study plan** (next release, schema v12) — a career track gets a
+  finish-by date; each day's share is what was left when the day began,
+  spread over the days to go, so falling behind or getting ahead moves the
+  next days' share. The track page's Study plan card shows today's share,
+  progress and lectures; the library's Today shows each planned track with
+  Continue; the plan dialog offers 2 weeks to 6 months, or a typed date,
+  with the pace it means. Lectures instead of minutes when durations are
+  unknown. Later, maybe: a plan for a single course, rest days.
 - [x] **A–B loop** (2.1.2) — repeat a stretch of a lecture, slower with the
   speed control if wanted (mpv's `ab-loop-a` / `ab-loop-b`). A, or the loop
   button: the start, then the end, then off; the stretch shows on the seek

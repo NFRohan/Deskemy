@@ -12,7 +12,7 @@ pub use rusqlite::Connection;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Current schema version. Bump + add a migration arm when the schema changes.
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE library_roots (
@@ -295,6 +295,18 @@ fn migrate(conn: &Connection) -> Result<()> {
                  course_id TEXT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
                  homepage  TEXT
              );",
+        )?;
+    }
+    if version < 12 {
+        // A career track's study plan: a date to finish it by (local,
+        // YYYY-MM-DD). Each day, before anything's ticked off, what's left
+        // of the track is noted (plan_day, and its seconds and lectures);
+        // the day's progress is measured against it (queries::note_plan_day).
+        tx.execute_batch(
+            "ALTER TABLE tracks ADD COLUMN target_date TEXT;
+             ALTER TABLE tracks ADD COLUMN plan_day TEXT;
+             ALTER TABLE tracks ADD COLUMN plan_day_left REAL;
+             ALTER TABLE tracks ADD COLUMN plan_day_lectures INTEGER;",
         )?;
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

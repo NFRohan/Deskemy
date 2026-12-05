@@ -89,3 +89,78 @@ fn tracks_are_listed_by_when_they_were_last_used() {
     queries::touch_track(&conn, &backend).unwrap();
     assert_eq!(names(&conn), ["Backend", "Data", "DevOps"]);
 }
+
+#[test]
+fn a_study_plan_measures_the_day_from_its_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut conn = db::open_in_memory().unwrap();
+    let importer = Importer::new(Box::new(StubProber));
+    let mut import = |name: &str, lectures: usize| {
+        let dir = tmp.path().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for i in 1..=lectures {
+            fs::write(dir.join(format!("{i:03} {name} {i}.mp4")), b"x").unwrap();
+        }
+        importer.import_course(&mut conn, None, &dir).unwrap()
+    };
+    let linux = import("Linux", 3);
+    let docker = import("Docker", 2);
+    let k8s = import("Kubernetes", 1);
+    // Ten minutes a lecture.
+    conn.execute("UPDATE lectures SET duration = 600", []).unwrap();
+    let id = queries::create_track(&conn, "Platform", None).unwrap();
+    queries::add_course_to_track(&conn, &id, &linux).unwrap();
+    queries::add_course_to_track(&conn, &id, &docker).unwrap();
+    let today: String = conn.query_row("SELECT date('now','localtime')", [], |r| r.get(0)).unwrap();
+    let plan = |conn: &db::Connection| queries::get_track(conn, &id).unwrap().unwrap().plan;
+    let lectures = |course: &str| -> Vec<String> {
+        let c = queries::get_course_detail(&conn, course).unwrap().unwrap();
+        c.sections.iter().flat_map(|s| &s.lectures).map(|l| l.id.clone()).collect()
+    };
+
+    // No plan, nothing noted.
+    assert_eq!(plan(&conn), None);
+    queries::note_plan_day(&conn).unwrap();
+    assert_eq!(plan(&conn), None);
+
+    // A plan starts its day now: 5 lectures, 50 minutes left.
+    queries::set_track_target(&conn, &id, Some("2099-01-01")).unwrap();
+    let p = plan(&conn).unwrap();
+    assert_eq!((p.target_date.as_str(), p.day.as_deref(), p.day_left, p.day_lectures), ("2099-01-01", Some(today.as_str()), 3000.0, 5));
+    assert!(queries::list_tracks(&conn).unwrap()[0].plan.is_some());
+
+    // Ticking one off leaves the day's start alone: that's what today is
+    // measured against.
+    queries::set_completed(&conn, &lectures(&linux)[0], true).unwrap();
+    assert_eq!(plan(&conn).unwrap().day_left, 3000.0);
+
+    // A new day starts from what's left then.
+    conn.execute("UPDATE tracks SET plan_day = '2000-01-01'", []).unwrap();
+    queries::save_progress(&conn, &lectures(&linux)[1], 30.0, false).unwrap();
+    let p = plan(&conn).unwrap();
+    assert_eq!((p.day.as_deref(), p.day_left, p.day_lectures), (Some(today.as_str()), 2400.0, 4));
+
+    // A course added today joins the day's start; taken out, it leaves it.
+    queries::add_course_to_track(&conn, &id, &k8s).unwrap();
+    assert_eq!((plan(&conn).unwrap().day_left, plan(&conn).unwrap().day_lectures), (3000.0, 5));
+    queries::remove_course_from_track(&conn, &id, &k8s).unwrap();
+    assert_eq!((plan(&conn).unwrap().day_left, plan(&conn).unwrap().day_lectures), (2400.0, 4));
+
+    // A new date keeps the day's start: what was watched today still counts.
+    queries::set_completed(&conn, &lectures(&linux)[1], true).unwrap();
+    queries::set_track_target(&conn, &id, Some("2099-06-01")).unwrap();
+    let p = plan(&conn).unwrap();
+    assert_eq!((p.target_date.as_str(), p.day_left), ("2099-06-01", 2400.0));
+
+    // The lectures left, in the track's order.
+    let left: Vec<String> = queries::track_lectures_left(&conn, &id, 10).unwrap().into_iter().map(|l| l.title).collect();
+    assert_eq!(left.len(), 3);
+    assert!(left[0].contains("Linux 3") && left[1].contains("Docker 1") && left[2].contains("Docker 2"), "{left:?}");
+    assert_eq!(queries::track_lectures_left(&conn, &id, 1).unwrap().len(), 1);
+
+    // No plan: nothing kept.
+    queries::set_track_target(&conn, &id, None).unwrap();
+    assert_eq!(plan(&conn), None);
+    let day: Option<String> = conn.query_row("SELECT plan_day FROM tracks", [], |r| r.get(0)).unwrap();
+    assert_eq!(day, None);
+}

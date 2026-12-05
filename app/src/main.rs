@@ -15,6 +15,7 @@ mod library;
 mod mini;
 mod pages;
 mod pdf;
+mod plan;
 mod search;
 mod seeking;
 mod session;
@@ -180,6 +181,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let thumbs = paths::data_dir().map(|d| d.join(deskemy_core::courses::THUMBNAILS_DIR));
     let course = course_page::CoursePage::new(db.clone(), config.clone(), thumbs.clone());
     let tracks = career::TracksPage::new(db.clone(), library.clone(), thumbs);
+    tracks.show_today(&ui);
 
     if let Mode::Snapshot { path, player, page } = mode {
         let window = offscreen.expect("snapshot platform installed");
@@ -396,6 +398,7 @@ fn main() -> Result<(), slint::PlatformError> {
             page.reload(&ui);
             course_view.refresh(&ui);
             track_view.refresh(&ui);
+            track_view.show_today(&ui);
             show_list(&ui, &lists_db, &page, &ui.global::<Nav>().get_page(), &cfg);
             if ui.global::<Nav>().get_page() == "tracks" {
                 track_view.show_list(&ui);
@@ -414,6 +417,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             show_list(&ui, &lists_db, &page, &name, &cfg);
             match name.as_str() {
+                // A new day may have begun since it was last shown.
+                "library" => track_view.show_today(&ui),
                 "tracks" => track_view.show_list(&ui),
                 "settings" => p.show_storage(&ui),
                 _ => {}
@@ -688,6 +693,40 @@ fn wire_tracks(ui: &AppWindow, page: &std::rc::Rc<career::TracksPage>) {
     action!(on_move, |p, ui, index, dir| {
         p.move_course(&ui, index.max(0) as usize, dir);
         ui.invoke_refresh_library()
+    });
+
+    let plans = ui.global::<crate::Plans>();
+    let (p, weak) = (page.clone(), ui.as_weak());
+    plans.on_typed(move |typed| {
+        if let Some(ui) = weak.upgrade() {
+            p.preview_plan(&ui, &typed);
+        }
+    });
+    let (p, weak) = (page.clone(), ui.as_weak());
+    plans.on_save(move |typed| {
+        if let Some(ui) = weak.upgrade() {
+            p.set_plan(&ui, Some(&typed));
+            ui.invoke_refresh_library();
+        }
+    });
+    let (p, weak) = (page.clone(), ui.as_weak());
+    plans.on_clear(move || {
+        if let Some(ui) = weak.upgrade() {
+            p.set_plan(&ui, None);
+            ui.invoke_refresh_library();
+        }
+    });
+    let weak = ui.as_weak();
+    plans.on_go(move |lecture| {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<Course>().invoke_play(lecture);
+        }
+    });
+    let (p, weak) = (page.clone(), ui.as_weak());
+    plans.on_open_track(move |id| {
+        if let Some(ui) = weak.upgrade() {
+            p.open(&ui, &id);
+        }
     });
 }
 

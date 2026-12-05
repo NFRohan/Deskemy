@@ -4,6 +4,7 @@
 import { Theme } from "theme.slint";
 import { Course, DialogButton, Field, IconAction, MenuItem } from "course.slint";
 import { Library } from "library.slint";
+import { Plans, StudyPlanCard } from "plan.slint";
 
 export struct TrackCard {
     id: string,
@@ -861,6 +862,13 @@ export component TrackPage inherits Flickable {
     /// Room for the roadmap and a side column beside it.
     property <bool> wide: root.page-width >= 860px;
 
+    /// The plan dialog, with the track's date (if any) to start from.
+    function edit-plan() {
+        Plans.draft-date = Plans.target-date;
+        Plans.typed(Plans.draft-date);
+        Tracks.dialog = "plan";
+    }
+
     page := VerticalLayout {
         width: root.width;
         padding: 24px;
@@ -994,6 +1002,9 @@ export component TrackPage inherits Flickable {
                 spacing: 16px;
                 if Tracks.next-index >= 0: UpNextCard { }
                 if Tracks.next-index < 0 && Tracks.courses.length > 0: CompleteCard { }
+                if Tracks.courses.length > 0: StudyPlanCard {
+                    edit => { root.edit-plan(); }
+                }
                 ProgressCard { }
             }
         }
@@ -1005,9 +1016,39 @@ export component TrackPage inherits Flickable {
                 compact: true;
             }
             if Tracks.next-index < 0 && Tracks.courses.length > 0: CompleteCard { }
+            if Tracks.courses.length > 0: StudyPlanCard {
+                edit => { root.edit-plan(); }
+            }
             ProgressCard { }
             Roadmap { }
         }
+    }
+}
+
+/// A quick pick in the plan dialog: "1 month".
+component PlanChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 30px;
+    width: chip-text.preferred-width + 24px;
+    border-radius: 15px;
+    border-width: 1px;
+    border-color: root.selected ? Theme.primary-container : Theme.outline-variant;
+    background: root.selected ? Theme.primary-container.transparentize(0.8)
+        : touch.has-hover ? Theme.surface-container-highest : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    chip-text := Text {
+        text: root.text;
+        color: root.selected ? Theme.primary : Theme.on-surface;
+        font-size: Theme.label-md;
+        font-weight: 600;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -1195,6 +1236,74 @@ export component TrackDialogs inherits Rectangle {
                                             Tracks.save(Tracks.draft-name, Tracks.draft-description);
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        if Tracks.dialog == "plan": VerticalLayout {
+                            spacing: 16px;
+                            HorizontalLayout {
+                                DialogTitle {
+                                    text: "Finish by";
+                                    horizontal-stretch: 1;
+                                }
+                                CloseButton { }
+                            }
+                            Text {
+                                text: "Pick when you'd like to be done with “" + Tracks.name + "”. Deskemy spreads what's left over the days until then, and adjusts each day to how you're getting on.";
+                                color: Theme.on-surface-variant;
+                                font-size: Theme.body-sm;
+                                wrap: word-wrap;
+                                max-width: root.text-width;
+                            }
+                            FlexboxLayout {
+                                spacing: 6px;
+                                for choice in Plans.choices: PlanChip {
+                                    text: choice.label;
+                                    selected: Plans.draft-date == choice.date;
+                                    clicked => {
+                                        Plans.draft-date = choice.date;
+                                        Plans.typed(choice.date);
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 4px;
+                                FieldLabel { text: "Or a date"; }
+                                Field {
+                                    text <=> Plans.draft-date;
+                                    placeholder: "2027-03-01";
+                                    edited(text) => { Plans.typed(text); }
+                                    accepted => {
+                                        if Plans.preview-ok {
+                                            Plans.save(Plans.draft-date);
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: Plans.preview;
+                                color: Plans.preview-ok ? Theme.on-surface : Theme.on-surface-variant;
+                                font-size: Theme.body-sm;
+                                wrap: word-wrap;
+                                max-width: root.text-width;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if Plans.target-date != "": DialogButton {
+                                    text: "Remove plan";
+                                    clicked => { Plans.clear(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                DialogButton {
+                                    text: "Cancel";
+                                    clicked => { Tracks.dialog = ""; }
+                                }
+                                DialogButton {
+                                    kind: "primary";
+                                    text: Plans.target-date != "" ? "Save" : "Start plan";
+                                    active: Plans.preview-ok;
+                                    clicked => { Plans.save(Plans.draft-date); }
                                 }
                             }
                         }

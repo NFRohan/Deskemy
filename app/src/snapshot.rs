@@ -233,6 +233,16 @@ pub fn sample_tracks(ui: &crate::AppWindow, page: &crate::career::TracksPage, wh
         tracks.set_draft_name(tracks.get_name());
         tracks.set_draft_description(tracks.get_description());
     }
+    // "track-plan": the plan dialog, from the track's date or "1 month".
+    if dialog == "plan" {
+        let plans = ui.global::<crate::Plans>();
+        let mut date = plans.get_target_date();
+        if date.is_empty() {
+            date = slint::Model::row_data(&plans.get_choices(), 1).map(|c| c.date).unwrap_or_default();
+        }
+        plans.set_draft_date(date.clone());
+        page.preview_plan(ui, &date);
+    }
     tracks.set_dialog(dialog.into());
 }
 

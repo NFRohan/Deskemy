@@ -2,6 +2,7 @@
 // Tauri app's routes/+page.svelte and CourseCard.svelte.
 
 import { Theme } from "theme.slint";
+import { Plans, TodayPlans } from "plan.slint";
 
 export struct CourseCard {
     id: string,
@@ -455,6 +456,11 @@ export component LibraryPage inherits Flickable {
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
+        }
+
+        // What each study plan asks of today.
+        if Library.total > 0 && Plans.today.length > 0: TodayPlans {
+            page-width: root.page-width;
         }
 
         // Continue Watching.

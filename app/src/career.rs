@@ -4,9 +4,10 @@
 use crate::course_panel::model;
 use crate::library::{format_duration, pct, LibraryPage};
 use crate::session::Db;
-use crate::{AppWindow, Nav, PickRow, TrackCard, TrackCourseRow, Tracks};
+use crate::{AppWindow, Nav, PickRow, PlanChoice, PlanDay, PlanLecture, Plans, TrackCard, TrackCourseRow, Tracks};
+use chrono::{Local, Months, NaiveDate};
 use deskemy_core::db::queries;
-use deskemy_core::domain::{CourseSummary, TrackCourse};
+use deskemy_core::domain::{CourseSummary, TrackCourse, TrackDetail};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -85,6 +86,28 @@ pub fn track_state(courses: &[TrackCourse]) -> &'static str {
     }
 }
 
+/// Today, here.
+fn today() -> NaiveDate {
+    Local::now().date_naive()
+}
+
+/// "12:30" for a lecture's length.
+fn clock(seconds: f64) -> String {
+    crate::tracks::clock(seconds)
+}
+
+/// The plan dialog's quick picks: in 2 weeks, 1, 2, 3 and 6 months.
+fn choices(today: NaiveDate) -> Vec<PlanChoice> {
+    let iso = |d: NaiveDate| d.format("%Y-%m-%d").to_string().into();
+    let mut out = vec![PlanChoice { label: "2 weeks".into(), date: iso(today + chrono::Duration::days(14)) }];
+    for (months, label) in [(1, "1 month"), (2, "2 months"), (3, "3 months"), (6, "6 months")] {
+        if let Some(d) = today.checked_add_months(Months::new(months)) {
+            out.push(PlanChoice { label: label.into(), date: iso(d) });
+        }
+    }
+    out
+}
+
 /// A blank description is no description.
 fn optional(text: &str) -> Option<&str> {
     Some(text.trim()).filter(|t| !t.is_empty())
@@ -158,6 +181,111 @@ impl TracksPage {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The track's next course's lecture to go on with: (id, title, whether
+    /// the course is under way, seconds left in it).
+    fn resume(&self, t: &TrackDetail) -> Option<(String, String, bool, f64)> {
+        let c = &t.courses[next_index(&t.courses)?];
+        let detail = queries::get_course_detail(&self.conn(), &c.id).ok().flatten()?;
+        let lecture = crate::course_page::next_lecture(&detail)?;
+        // Started: something finished, or left off partway.
+        let started = c.completed_lectures > 0 || detail.last_lecture_id.is_some();
+        Some((lecture.id.clone(), lecture.title.clone(), started, c.remaining_seconds))
+    }
+
+    /// What a track's plan asks of today, for its card and the library's
+    /// Today (state "" without a plan).
+    fn plan_day(&self, t: &TrackDetail, today: NaiveDate) -> PlanDay {
+        let none = PlanDay { track_id: t.id.clone().into(), track_name: t.name.clone().into(), ..PlanDay::default() };
+        let Some(plan) = &t.plan else { return none };
+        let Some(target) = crate::plan::parse_date(&plan.target_date) else { return none };
+        let left: f64 = t.courses.iter().map(|c| c.remaining_seconds).sum();
+        let lectures_left: i64 = t.courses.iter().map(|c| c.lecture_count - c.completed_lectures).sum();
+        let day = crate::plan::day(plan, target, today, left, lectures_left);
+        let words = crate::plan::words(&day, target, today);
+        let upcoming = queries::track_lectures_left(&self.conn(), &t.id, 200).unwrap_or_default();
+        let todays = crate::plan::todays_lectures(&day, &upcoming);
+        const SHOWN: usize = 4;
+        let (lecture, title, started, _) = self.resume(t).unwrap_or_default();
+        PlanDay {
+            state: day.state.name().into(),
+            headline: words.headline.into(),
+            detail: words.detail.into(),
+            progress: words.progress.into(),
+            percent: words.percent,
+            note: words.note.into(),
+            lectures: model(
+                todays
+                    .iter()
+                    .take(SHOWN)
+                    .map(|l| PlanLecture {
+                        title: l.title.clone().into(),
+                        course: l.course_title.clone().into(),
+                        length: if l.duration > 0.0 { clock(l.duration) } else { String::new() }.into(),
+                    })
+                    .collect(),
+            ),
+            more: todays.len().saturating_sub(SHOWN) as i32,
+            next_lecture: lecture.into(),
+            next_title: title.into(),
+            next_label: if started { "Continue" } else { "Start" }.into(),
+            ..none
+        }
+    }
+
+    /// The library's Today: each planned track that isn't finished.
+    pub fn show_today(&self, ui: &AppWindow) {
+        if let Err(e) = queries::note_plan_day(&self.conn()) {
+            tracing::warn!(error = %e, "note plan day");
+        }
+        let today = today();
+        let planned: Vec<String> = queries::list_tracks(&self.conn())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.plan.is_some())
+            .map(|t| t.id)
+            .collect();
+        let days: Vec<PlanDay> = planned
+            .iter()
+            .filter_map(|id| queries::get_track(&self.conn(), id).ok().flatten())
+            .map(|t| self.plan_day(&t, today))
+            .filter(|d| d.state != "finished" && !d.state.is_empty())
+            .collect();
+        ui.global::<Plans>().set_today(model(days));
+    }
+
+    /// The plan dialog's date changed: what it would mean.
+    pub fn preview_plan(&self, ui: &AppWindow, typed: &str) {
+        let Some(id) = self.id.borrow().clone() else { return };
+        let Some(t) = queries::get_track(&self.conn(), &id).ok().flatten() else { return };
+        let left: f64 = t.courses.iter().map(|c| c.remaining_seconds).sum();
+        let lectures_left: i64 = t.courses.iter().map(|c| c.lecture_count - c.completed_lectures).sum();
+        let preview = crate::plan::preview(crate::plan::parse_date(typed), today(), left, lectures_left);
+        let plans = ui.global::<Plans>();
+        plans.set_preview_ok(preview.is_ok());
+        plans.set_preview(match preview {
+            Ok(text) | Err(text) => text.into(),
+        });
+    }
+
+    /// Finish the open track by `typed` (a date), or with None, drop its plan.
+    pub fn set_plan(&self, ui: &AppWindow, typed: Option<&str>) {
+        let Some(id) = self.id.borrow().clone() else { return };
+        let date = match typed {
+            Some(typed) => match crate::plan::parse_date(typed).filter(|d| *d >= today()) {
+                Some(d) => Some(d.format("%Y-%m-%d").to_string()),
+                None => return,
+            },
+            None => None,
+        };
+        if let Err(e) = queries::set_track_target(&self.conn(), &id, date.as_deref()) {
+            tracing::warn!(error = %e, "set track plan");
+            return;
+        }
+        ui.global::<Tracks>().set_dialog("".into());
+        self.refresh(ui);
+        self.show_today(ui);
+    }
+
     /// Load the tracks list.
     pub fn show_list(&self, ui: &AppWindow) {
         let tracks = queries::list_tracks(&self.conn()).unwrap_or_else(|e| {
@@ -175,13 +303,19 @@ impl TracksPage {
                     id: t.id.into(),
                     name: t.name.into(),
                     description: t.description.unwrap_or_default().into(),
-                    meta: format!(
-                        "{} · {} / {} lectures",
-                        count(t.course_count, "course"),
-                        t.completed_lectures,
-                        t.total_lectures
-                    )
-                    .into(),
+                    meta: {
+                        let mut meta = format!(
+                            "{} · {} / {} lectures",
+                            count(t.course_count, "course"),
+                            t.completed_lectures,
+                            t.total_lectures
+                        );
+                        let target = t.plan.as_ref().and_then(|p| crate::plan::parse_date(&p.target_date));
+                        if let Some(target) = target.filter(|_| t.completed_lectures < t.total_lectures) {
+                            meta += &format!(" · finish by {}", crate::plan::date_label(target, today()));
+                        }
+                        meta.into()
+                    },
                     percent: pct(t.completed_lectures, t.total_lectures),
                 })
                 .collect(),
@@ -222,6 +356,10 @@ impl TracksPage {
     /// Re-read and redraw the open track (after an edit, or watching).
     pub fn refresh(&self, ui: &AppWindow) {
         let Some(id) = self.id.borrow().clone() else { return };
+        // Today's start, before it's measured against.
+        if let Err(e) = queries::note_plan_day(&self.conn()) {
+            tracing::warn!(error = %e, "note plan day");
+        }
         let detail = queries::get_track(&self.conn(), &id).ok().flatten();
         let page = ui.global::<Tracks>();
         let nav = ui.global::<Nav>();
@@ -268,15 +406,11 @@ impl TracksPage {
         page.set_time_left(left_label.into());
         // The course to work on next, and the lecture it resumes at.
         page.set_next_index(next.map_or(-1, |i| i as i32));
-        let resume = next.and_then(|i| {
-            let c = &t.courses[i];
-            let detail = queries::get_course_detail(&self.conn(), &c.id).ok().flatten()?;
-            let lecture = crate::course_page::next_lecture(&detail)?;
-            // Started: something finished, or left off partway.
-            let started = c.completed_lectures > 0 || detail.last_lecture_id.is_some();
-            Some((lecture.id.clone(), lecture.title.clone(), started, c.remaining_seconds))
-        });
-        let (lecture, lecture_title, started, course_left) = resume.unwrap_or_default();
+        let (lecture, lecture_title, started, course_left) = self.resume(&t).unwrap_or_default();
+        let plans = ui.global::<Plans>();
+        plans.set_target_date(t.plan.as_ref().map(|p| p.target_date.clone()).unwrap_or_default().into());
+        plans.set_track(self.plan_day(&t, today()));
+        plans.set_choices(model(choices(today())));
         page.set_next_lecture(lecture.into());
         page.set_next_lecture_title(lecture_title.into());
         page.set_next_label(if started { "Continue" } else { "Start course" }.into());
