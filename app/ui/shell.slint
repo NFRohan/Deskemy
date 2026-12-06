@@ -399,8 +399,10 @@ export component Sidebar inherits Rectangle {
                 height: 32px;
                 border-radius: 8px;
                 clip: true;
+                // The plain tile: the app icon's white ring (for a dark
+                // taskbar) turns to a grey hairline at this size.
                 Image {
-                    source: @image-url("logo.png");
+                    source: @image-url("sidebar-logo.png");
                     width: 32px;
                     height: 32px;
                 }
