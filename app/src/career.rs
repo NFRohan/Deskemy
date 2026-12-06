@@ -206,6 +206,7 @@ impl TracksPage {
         let todays = crate::plan::todays_lectures(&day, &upcoming);
         const SHOWN: usize = 4;
         let (lecture, title, started, _) = self.resume(t).unwrap_or_default();
+        let course = next_index(&t.courses).map(|i| t.courses[i].title.clone()).unwrap_or_default();
         PlanDay {
             state: day.state.name().into(),
             headline: words.headline.into(),
@@ -227,6 +228,7 @@ impl TracksPage {
             more: todays.len().saturating_sub(SHOWN) as i32,
             next_lecture: lecture.into(),
             next_title: title.into(),
+            next_course: course.into(),
             next_label: if started { "Continue" } else { "Start" }.into(),
             ..none
         }

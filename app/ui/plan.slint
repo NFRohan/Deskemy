@@ -32,9 +32,11 @@ export struct PlanDay {
     /// Today's lectures, the first few; `more` past those.
     lectures: [PlanLecture],
     more: int,
-    /// The lecture to go on with (id, title), and "Continue" / "Start".
+    /// The lecture to go on with (id, title, its course), and "Continue" /
+    /// "Start".
     next-lecture: string,
     next-title: string,
+    next-course: string,
     next-label: string,
 }
 
@@ -80,7 +82,7 @@ component PlanBar inherits Rectangle {
         x: 0;
         width: parent.width * max(0, min(100, root.value)) / 100;
         border-radius: 3px;
-        background: root.done ? Theme.secondary-container : Theme.primary;
+        background: root.done ? Theme.secondary-container : Theme.primary-container;
     }
 }
 
@@ -109,11 +111,79 @@ component PlanButton inherits Rectangle {
     }
 }
 
+/// A state's colour: purple while today's share is to do, blue once it's
+/// done (or the track is), red past the date.
+global StateColor {
+    pure public function of(state: string) -> color {
+        if state == "done" || state == "finished" {
+            return Theme.secondary-container;
+        }
+        if state == "overdue" {
+            return Theme.error;
+        }
+        return Theme.primary-container;
+    }
+    /// For text: the purple is lighter, to read on the dark card.
+    pure public function text(state: string) -> color {
+        if state == "today" {
+            return Theme.primary;
+        }
+        return StateColor.of(state);
+    }
+}
+
+/// A state's mark: a clock for today's share, a tick once it's done, a
+/// warning past the date.
+component StateIcon inherits Rectangle {
+    in property <string> state;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    background: StateColor.of(root.state).transparentize(0.8);
+    Image {
+        source: root.state == "done" || root.state == "finished" ? @image-url("icons/check.svg")
+            : root.state == "overdue" ? @image-url("icons/triangle-alert.svg")
+            : @image-url("icons/clock.svg");
+        width: 22px;
+        height: 22px;
+        colorize: StateColor.text(root.state);
+    }
+}
+
+/// A name with its kind's icon: a track (the route, purple), a course (the
+/// cap, grey) or a lecture (play, white), so the three read apart.
+component Named inherits HorizontalLayout {
+    /// "track", "course" or "lecture".
+    in property <string> kind;
+    in property <string> text;
+    in property <length> font-size: Theme.label-md;
+    spacing: 6px;
+    Image {
+        source: root.kind == "track" ? @image-url("icons/route.svg")
+            : root.kind == "course" ? @image-url("icons/graduation-cap.svg")
+            : @image-url("icons/play-filled.svg");
+        width: root.kind == "lecture" ? 11px : 13px;
+        height: self.width;
+        y: (parent.height - self.height) / 2;
+        colorize: root.kind == "track" ? Theme.primary
+            : root.kind == "course" ? Theme.on-surface-variant : Theme.on-surface;
+    }
+    Text {
+        text: root.text;
+        color: root.kind == "track" ? Theme.primary
+            : root.kind == "course" ? Theme.on-surface-variant : Theme.on-surface;
+        font-size: root.font-size;
+        font-weight: root.kind == "course" ? 400 : 600;
+        overflow: elide;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+    }
+}
+
 /// The colour a state's headline takes.
 component Headline inherits Text {
     in property <string> state;
-    color: root.state == "done" || root.state == "finished" ? Theme.secondary-container
-        : root.state == "overdue" ? Theme.error : Theme.on-surface;
+    color: StateColor.text(root.state);
     font-weight: 700;
     wrap: word-wrap;
 }
@@ -165,8 +235,9 @@ export component StudyPlanCard inherits Rectangle {
     height: body.preferred-height;
     border-radius: 12px;
     border-width: 1px;
-    border-color: Theme.outline-variant;
-    background: Theme.surface-container-low;
+    border-color: root.day.state == "" ? Theme.outline-variant : StateColor.of(root.day.state).transparentize(0.5);
+    background: root.day.state == "" ? Theme.surface-container-low
+        : @linear-gradient(180deg, StateColor.of(root.day.state).transparentize(0.9) 0%, Theme.surface-container-low 55%);
 
     body := VerticalLayout {
         padding: 16px;
@@ -240,27 +311,28 @@ export component StudyPlanCard inherits Rectangle {
                 font-weight: 600;
                 letter-spacing: 0.6px;
             }
-            for lecture in root.day.lectures: HorizontalLayout {
-                spacing: 8px;
-                Rectangle {
-                    width: 6px;
-                    height: 6px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 3px;
-                    background: Theme.primary;
-                }
-                Text {
-                    text: lecture.title;
-                    color: Theme.on-surface;
-                    font-size: Theme.body-sm;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-                Text {
-                    text: lecture.length;
-                    color: Theme.on-surface-variant;
+            for lecture[i] in root.day.lectures: VerticalLayout {
+                spacing: 4px;
+                // Each course named once, above its lectures.
+                if i == 0 || root.day.lectures[i - 1].course != lecture.course: Named {
+                    kind: "course";
+                    text: lecture.course;
                     font-size: Theme.label-sm;
-                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    padding-left: 2px;
+                    Named {
+                        kind: "lecture";
+                        text: lecture.title;
+                        font-size: Theme.body-sm;
+                    }
+                    Text {
+                        text: lecture.length;
+                        color: Theme.on-surface-variant;
+                        font-size: Theme.label-sm;
+                        vertical-alignment: center;
+                    }
                 }
             }
             if root.day.more > 0: Text {
@@ -293,11 +365,14 @@ component PlanRow inherits Rectangle {
     /// Room for the middle column (the bar) beside the text.
     in property <bool> wide;
 
+    property <color> tint: StateColor.of(root.day.state);
+
     height: row.preferred-height;
     border-radius: 12px;
     border-width: 1px;
-    border-color: touch.has-hover ? Theme.primary-container.transparentize(0.4) : Theme.outline-variant;
-    background: Theme.surface-container-low;
+    border-color: touch.has-hover ? root.tint.transparentize(0.2) : root.tint.transparentize(0.6);
+    background: @linear-gradient(90deg, root.tint.transparentize(touch.has-hover ? 0.8 : 0.86) 0%, Theme.surface-container-low 45%);
+    clip: true;
     accessible-role: button;
     accessible-label: root.day.track-name + ": " + root.day.headline;
     accessible-action-default => { Plans.open-track(root.day.track-id); }
@@ -307,20 +382,28 @@ component PlanRow inherits Rectangle {
         clicked => { Plans.open-track(root.day.track-id); }
     }
 
+    // A stripe of the state's colour down the left edge.
+    Rectangle {
+        x: 0;
+        width: 4px;
+        background: root.tint;
+    }
+
     row := HorizontalLayout {
         padding: 16px;
         padding-left: 20px;
-        spacing: 24px;
+        spacing: 20px;
+        StateIcon {
+            y: (parent.height - self.height) / 2;
+            state: root.day.state;
+        }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
             spacing: 3px;
-            Text {
+            Named {
+                kind: "track";
                 text: root.day.track-name;
-                color: Theme.on-surface-variant;
-                font-size: Theme.label-md;
-                font-weight: 600;
-                overflow: elide;
             }
             Headline {
                 state: root.day.state;
@@ -347,17 +430,33 @@ component PlanRow inherits Rectangle {
                 done: root.day.state == "done";
             }
             Text {
-                text: root.day.state == "overdue" ? root.day.note : root.day.progress;
+                text: root.day.state == "overdue" ? root.day.note
+                    : root.day.state == "done" && root.day.note != "" ? root.day.progress + " · " + root.day.note
+                    : root.day.progress;
                 color: Theme.on-surface-variant;
                 font-size: Theme.label-sm;
                 overflow: elide;
             }
-            Text {
-                text: root.day.state == "done" ? root.day.note
-                    : root.day.next-title != "" ? "Next: " + root.day.next-title : "";
-                color: Theme.on-surface-variant;
-                font-size: Theme.label-sm;
-                overflow: elide;
+            if root.day.next-title != "": VerticalLayout {
+                spacing: 3px;
+                padding-top: 4px;
+                Text {
+                    text: "UP NEXT";
+                    color: Theme.on-surface-variant;
+                    font-size: 10px;
+                    font-weight: 600;
+                    letter-spacing: 0.6px;
+                }
+                Named {
+                    kind: "lecture";
+                    text: root.day.next-title;
+                    font-size: Theme.body-sm;
+                }
+                if root.day.next-course != "": Named {
+                    kind: "course";
+                    text: root.day.next-course;
+                    font-size: Theme.label-sm;
+                }
             }
         }
         if root.day.next-lecture != "": GoButton {
