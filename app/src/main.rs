@@ -723,6 +723,12 @@ fn wire_tracks(ui: &AppWindow, page: &std::rc::Rc<career::TracksPage>) {
         }
     });
     let (p, weak) = (page.clone(), ui.as_weak());
+    plans.on_edit_plan(move |id| {
+        if let Some(ui) = weak.upgrade() {
+            p.edit_plan(&ui, &id);
+        }
+    });
+    let (p, weak) = (page.clone(), ui.as_weak());
     plans.on_open_track(move |id| {
         if let Some(ui) = weak.upgrade() {
             p.open(&ui, &id);

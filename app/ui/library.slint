@@ -2,7 +2,7 @@
 // Tauri app's routes/+page.svelte and CourseCard.svelte.
 
 import { Theme } from "theme.slint";
-import { Plans, TodayPlans } from "plan.slint";
+import { Plans, WelcomePlan } from "plan.slint";
 
 export struct CourseCard {
     id: string,
@@ -458,13 +458,14 @@ export component LibraryPage inherits Flickable {
             }
         }
 
-        // What each study plan asks of today.
-        if Library.total > 0 && Plans.today.length > 0: TodayPlans {
+        // While a study plan's running: welcome back, its next lecture and
+        // today's share, in place of Continue Watching.
+        if Library.total > 0 && Plans.today.length > 0: WelcomePlan {
             page-width: root.page-width;
         }
 
         // Continue Watching.
-        if Library.total > 0 && Library.hero.visible: VerticalLayout {
+        if Library.total > 0 && Plans.today.length == 0 && Library.hero.visible: VerticalLayout {
             spacing: 16px;
             Text {
                 text: "Continue Watching";

@@ -13,6 +13,13 @@ export struct PlanLecture {
     length: string,
 }
 
+/// A day of this week: "M", and "done" (a lecture of the track finished
+/// then), "missed", "today", "today-done" or "future".
+export struct PlanWeekDay {
+    label: string,
+    state: string,
+}
+
 /// What a track's plan asks of today (src/plan.rs words it).
 export struct PlanDay {
     track-id: string,
@@ -38,6 +45,24 @@ export struct PlanDay {
     next-title: string,
     next-course: string,
     next-label: string,
+    /// "Cloud track · 87 days to your Sat 6 Mar 2027 finish".
+    summary: string,
+    /// "36 min to go", "Done for today", "Past its date".
+    short: string,
+    /// A line beside the ring: "Watch a little each day to finish on time."
+    encourage: string,
+    /// The ring: its arc (path commands, 116×116), and "0" over "of 36 min".
+    ring: string,
+    ring-number: string,
+    ring-of: string,
+    /// The next lecture's course: its image and how far through it is.
+    course-image: image,
+    course-has-image: bool,
+    course-done: int,
+    course-total: int,
+    course-percent: int,
+    /// Monday to Sunday.
+    week: [PlanWeekDay],
 }
 
 /// A quick pick in the plan dialog: "1 month" and its date.
@@ -69,6 +94,8 @@ export global Plans {
     callback open-track(string);
     /// Play a lecture (as the course page does).
     callback go(string);
+    /// Open a track's plan dialog (the library's "Edit plan").
+    callback edit-plan(string);
 }
 
 component PlanBar inherits Rectangle {
@@ -82,7 +109,7 @@ component PlanBar inherits Rectangle {
         x: 0;
         width: parent.width * max(0, min(100, root.value)) / 100;
         border-radius: 3px;
-        background: root.done ? Theme.secondary-container : Theme.primary-container;
+        background: Theme.primary-container;
     }
 }
 
@@ -108,45 +135,6 @@ component PlanButton inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
-    }
-}
-
-/// A state's colour: purple while today's share is to do, blue once it's
-/// done (or the track is), red past the date.
-global StateColor {
-    pure public function of(state: string) -> color {
-        if state == "done" || state == "finished" {
-            return Theme.secondary-container;
-        }
-        if state == "overdue" {
-            return Theme.error;
-        }
-        return Theme.primary-container;
-    }
-    /// For text: the purple is lighter, to read on the dark card.
-    pure public function text(state: string) -> color {
-        if state == "today" {
-            return Theme.primary;
-        }
-        return StateColor.of(state);
-    }
-}
-
-/// A state's mark: a clock for today's share, a tick once it's done, a
-/// warning past the date.
-component StateIcon inherits Rectangle {
-    in property <string> state;
-    width: 44px;
-    height: 44px;
-    border-radius: 10px;
-    background: StateColor.of(root.state).transparentize(0.8);
-    Image {
-        source: root.state == "done" || root.state == "finished" ? @image-url("icons/check.svg")
-            : root.state == "overdue" ? @image-url("icons/triangle-alert.svg")
-            : @image-url("icons/clock.svg");
-        width: 22px;
-        height: 22px;
-        colorize: StateColor.text(root.state);
     }
 }
 
@@ -180,49 +168,12 @@ component Named inherits HorizontalLayout {
     }
 }
 
-/// The colour a state's headline takes.
+/// The colour a state's headline takes: purple, red past the date.
 component Headline inherits Text {
     in property <string> state;
-    color: StateColor.text(root.state);
+    color: root.state == "overdue" ? Theme.error : Theme.primary;
     font-weight: 700;
     wrap: word-wrap;
-}
-
-/// The way into the next lecture.
-component GoButton inherits Rectangle {
-    in property <PlanDay> day;
-    in property <bool> quiet;
-    height: 36px;
-    width: row.preferred-width;
-    border-radius: 6px;
-    background: root.quiet ? (touch.has-hover ? Theme.surface-container-highest : Theme.surface-container-high)
-        : touch.has-hover ? Theme.inverse-primary : Theme.primary-container;
-    accessible-role: button;
-    accessible-label: root.day.next-label + ": " + root.day.next-title;
-    accessible-action-default => { Plans.go(root.day.next-lecture); }
-    row := HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 16px;
-        spacing: 8px;
-        Image {
-            source: @image-url("icons/play-filled.svg");
-            width: 14px;
-            height: 14px;
-            y: (parent.height - self.height) / 2;
-            colorize: root.quiet ? Theme.on-surface : Theme.on-primary-container;
-        }
-        Text {
-            text: root.day.next-label;
-            color: root.quiet ? Theme.on-surface : Theme.on-primary-container;
-            font-size: Theme.label-md;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { Plans.go(root.day.next-lecture); }
-    }
 }
 
 /// The track page's study plan: today's share and lectures, or an offer to
@@ -235,9 +186,8 @@ export component StudyPlanCard inherits Rectangle {
     height: body.preferred-height;
     border-radius: 12px;
     border-width: 1px;
-    border-color: root.day.state == "" ? Theme.outline-variant : StateColor.of(root.day.state).transparentize(0.5);
-    background: root.day.state == "" ? Theme.surface-container-low
-        : @linear-gradient(180deg, StateColor.of(root.day.state).transparentize(0.9) 0%, Theme.surface-container-low 55%);
+    border-color: Theme.outline-variant;
+    background: Theme.surface-container-low;
 
     body := VerticalLayout {
         padding: 16px;
@@ -359,126 +309,368 @@ export component StudyPlanCard inherits Rectangle {
     }
 }
 
-/// A planned track in the library's Today.
-component PlanRow inherits Rectangle {
+/// The Resume / Start button.
+component ResumeButton inherits Rectangle {
     in property <PlanDay> day;
-    /// Room for the middle column (the bar) beside the text.
-    in property <bool> wide;
-
-    property <color> tint: StateColor.of(root.day.state);
-
-    height: row.preferred-height;
-    border-radius: 12px;
-    border-width: 1px;
-    border-color: touch.has-hover ? root.tint.transparentize(0.2) : root.tint.transparentize(0.6);
-    background: @linear-gradient(90deg, root.tint.transparentize(touch.has-hover ? 0.8 : 0.86) 0%, Theme.surface-container-low 45%);
-    clip: true;
+    height: 40px;
+    width: row.preferred-width;
+    border-radius: 8px;
+    background: touch.has-hover ? Theme.inverse-primary : Theme.primary-container;
     accessible-role: button;
-    accessible-label: root.day.track-name + ": " + root.day.headline;
-    accessible-action-default => { Plans.open-track(root.day.track-id); }
-
+    accessible-label: root.day.next-label + ": " + root.day.next-title;
+    accessible-action-default => { Plans.go(root.day.next-lecture); }
+    row := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 20px;
+        spacing: 8px;
+        Image {
+            source: @image-url("icons/play-filled.svg");
+            width: 12px;
+            height: 12px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.on-primary-container;
+        }
+        Text {
+            text: root.day.next-label;
+            color: Theme.on-primary-container;
+            font-size: Theme.body-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
     touch := TouchArea {
         mouse-cursor: pointer;
-        clicked => { Plans.open-track(root.day.track-id); }
+        clicked => { Plans.go(root.day.next-lecture); }
     }
+}
 
-    // A stripe of the state's colour down the left edge.
-    Rectangle {
-        x: 0;
-        width: 4px;
-        background: root.tint;
-    }
-
-    row := HorizontalLayout {
-        padding: 16px;
-        padding-left: 20px;
-        spacing: 20px;
-        StateIcon {
-            y: (parent.height - self.height) / 2;
-            state: root.day.state;
+/// The plan's next lecture: its course's image, its name, Resume, and how
+/// far through the course it is.
+component ContinueCard inherits Rectangle {
+    in property <PlanDay> day;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.outline-variant;
+    background: Theme.surface-container-low;
+    clip: true;
+    VerticalLayout {
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 110px;
+            background: @linear-gradient(135deg, Theme.surface-container-high 0%, Theme.surface-container-lowest 100%);
+            clip: true;
+            if root.day.course-has-image: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.day.course-image;
+                image-fit: cover;
+            }
+            Rectangle {
+                background: image-touch.has-hover ? #00000026 : #00000059;
+            }
+            Image {
+                source: @image-url("icons/play-filled.svg");
+                width: 44px;
+                height: 44px;
+                colorize: #ffffffe6;
+            }
+            Rectangle {
+                x: 12px;
+                y: 12px;
+                width: chip.preferred-width + 20px;
+                height: 22px;
+                border-radius: 6px;
+                background: #000000b3;
+                chip := Text {
+                    text: "Continue watching";
+                    color: #ffffff;
+                    font-size: Theme.label-sm;
+                    font-weight: 600;
+                }
+            }
+            image-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Plans.go(root.day.next-lecture); }
+            }
         }
         VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            spacing: 3px;
-            Named {
-                kind: "track";
-                text: root.day.track-name;
-            }
-            Headline {
-                state: root.day.state;
-                text: root.day.headline;
-                font-size: Theme.headline-sm;
-            }
-            Text {
-                text: root.day.detail;
-                color: Theme.on-surface-variant;
-                font-size: Theme.label-sm;
-                overflow: elide;
-            }
-            if !root.wide && root.day.state != "overdue": PlanBar {
-                value: root.day.percent;
-                done: root.day.state == "done";
-            }
-        }
-        if root.wide: VerticalLayout {
-            width: 34%;
-            alignment: center;
+            padding: 18px;
+            padding-top: 14px;
             spacing: 6px;
-            if root.day.state != "overdue": PlanBar {
-                value: root.day.percent;
-                done: root.day.state == "done";
-            }
             Text {
-                text: root.day.state == "overdue" ? root.day.note
-                    : root.day.state == "done" && root.day.note != "" ? root.day.progress + " · " + root.day.note
-                    : root.day.progress;
+                text: root.day.next-course;
                 color: Theme.on-surface-variant;
-                font-size: Theme.label-sm;
+                font-size: Theme.label-md;
                 overflow: elide;
             }
-            if root.day.next-title != "": VerticalLayout {
-                spacing: 3px;
-                padding-top: 4px;
+            HorizontalLayout {
+                spacing: 16px;
                 Text {
-                    text: "UP NEXT";
-                    color: Theme.on-surface-variant;
-                    font-size: 10px;
-                    font-weight: 600;
-                    letter-spacing: 0.6px;
-                }
-                Named {
-                    kind: "lecture";
                     text: root.day.next-title;
-                    font-size: Theme.body-sm;
+                    color: Theme.on-surface;
+                    font-size: Theme.headline-md;
+                    font-weight: 700;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
                 }
-                if root.day.next-course != "": Named {
-                    kind: "course";
-                    text: root.day.next-course;
+                ResumeButton { day: root.day; }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                padding-top: 4px;
+                PlanBar {
+                    horizontal-stretch: 1;
+                    y: (parent.height - self.height) / 2;
+                    value: root.day.course-percent;
+                }
+                Text {
+                    text: root.day.course-done + " / " + root.day.course-total + " lectures";
+                    color: Theme.on-surface-variant;
                     font-size: Theme.label-sm;
                 }
             }
         }
-        if root.day.next-lecture != "": GoButton {
-            y: (parent.height - self.height) / 2;
-            day: root.day;
-            quiet: root.day.state == "done";
+    }
+}
+
+/// A day of the week: a dot, with its letter under it.
+component WeekDot inherits VerticalLayout {
+    in property <PlanWeekDay> day;
+    spacing: 6px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: 13px;
+            background: root.day.state == "done" || root.day.state == "today-done" ? Theme.primary-container : transparent;
+            border-width: root.day.state == "today" ? 2px : root.day.state == "done" || root.day.state == "today-done" ? 0px : 1.5px;
+            border-color: root.day.state == "today" ? Theme.primary-container
+                : root.day.state == "future" ? Theme.outline-variant.transparentize(0.5) : Theme.outline-variant;
+            if root.day.state == "done" || root.day.state == "today-done": Image {
+                source: @image-url("icons/check.svg");
+                width: 14px;
+                height: 14px;
+                colorize: #ffffff;
+            }
+        }
+    }
+    Text {
+        text: root.day.label;
+        color: root.day.state == "today" || root.day.state == "today-done" ? Theme.on-surface : Theme.on-surface-variant;
+        font-size: Theme.label-sm;
+        font-weight: root.day.state == "today" || root.day.state == "today-done" ? 700 : 500;
+        horizontal-alignment: center;
+    }
+}
+
+/// A track's name as a small pill: filled in when it's the one shown.
+component TrackChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 22px;
+    width: min(chip-text.preferred-width, 160px) + 18px;
+    border-radius: 11px;
+    background: root.selected ? Theme.primary-container.transparentize(0.75)
+        : chip-touch.has-hover ? Theme.surface-container-highest : transparent;
+    border-width: root.selected ? 0px : 1px;
+    border-color: Theme.outline-variant;
+    chip-text := Text {
+        width: min(self.preferred-width, 160px);
+        text: root.text;
+        color: root.selected ? Theme.primary : Theme.on-surface-variant;
+        font-size: Theme.label-sm;
+        font-weight: 600;
+        overflow: elide;
+    }
+    chip-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Today's plan: a ring of today's share, what's left of it, and the week.
+component PlanCard inherits Rectangle {
+    in property <PlanDay> day;
+    in property <int> picked;
+    callback pick(int);
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.outline-variant;
+    background: Theme.surface-container-low;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: "Today's plan";
+                color: Theme.on-surface;
+                font-size: Theme.body-md;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            // One plan: its track beside the title.
+            if Plans.today.length == 1: TrackChip {
+                text: root.day.track-name;
+                selected: true;
+            }
+        }
+        // Several: a row of them, the one shown filled in.
+        if Plans.today.length > 1: FlexboxLayout {
+            spacing: 6px;
+            for d[k] in Plans.today: TrackChip {
+                text: d.track-name;
+                selected: k == root.picked;
+                clicked => { root.pick(k); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 18px;
+            Rectangle {
+                width: 116px;
+                height: 116px;
+                Rectangle {
+                    x: 2px;
+                    y: 2px;
+                    width: 112px;
+                    height: 112px;
+                    border-radius: 56px;
+                    border-width: 8px;
+                    border-color: Theme.surface-container-highest;
+                }
+                if root.day.ring != "": Path {
+                    width: 116px;
+                    height: 116px;
+                    viewbox-width: 116;
+                    viewbox-height: 116;
+                    commands: root.day.ring;
+                    stroke: Theme.primary-container;
+                    stroke-width: 8px;
+                    stroke-line-cap: round;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: root.day.ring-number;
+                        color: Theme.on-surface;
+                        font-size: 28px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.day.ring-of;
+                        color: Theme.on-surface-variant;
+                        font-size: Theme.label-sm;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 6px;
+                Headline {
+                    state: root.day.state;
+                    text: root.day.short;
+                    font-size: Theme.headline-md;
+                }
+                Text {
+                    text: root.day.encourage;
+                    color: Theme.on-surface-variant;
+                    font-size: Theme.body-sm;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        VerticalLayout {
+            spacing: 10px;
+            Text {
+                text: "This week";
+                color: Theme.on-surface-variant;
+                font-size: Theme.label-sm;
+                font-weight: 600;
+            }
+            HorizontalLayout {
+                for w in root.day.week: WeekDot {
+                    horizontal-stretch: 1;
+                    day: w;
+                }
+            }
         }
     }
 }
 
-/// The library's Today: what each study plan asks of today.
-export component TodayPlans inherits VerticalLayout {
+/// The top of the library while a plan's running: welcome back, the plan's
+/// next lecture, and today's share of the plan.
+export component WelcomePlan inherits VerticalLayout {
     in property <length> page-width;
-    spacing: 12px;
-    Text {
-        text: "Today's plan";
-        color: Theme.on-surface;
-        font-size: Theme.headline-sm;
-        font-weight: 600;
+    /// The plan shown, when there are several.
+    in-out property <int> picked;
+    property <int> index: max(0, min(root.picked, Plans.today.length - 1));
+    property <PlanDay> day: Plans.today[root.index];
+    property <bool> wide: root.page-width >= 760px;
+
+    spacing: 16px;
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            Text {
+                text: "Welcome back";
+                color: Theme.on-surface;
+                font-size: Theme.display-sm;
+                font-weight: 700;
+            }
+            Text {
+                text: root.day.summary;
+                color: Theme.on-surface-variant;
+                font-size: Theme.body-sm;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: "Edit plan";
+            color: edit-touch.has-hover ? Theme.on-surface : Theme.primary;
+            font-size: Theme.label-md;
+            font-weight: 600;
+            vertical-alignment: bottom;
+            edit-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Plans.edit-plan(root.day.track-id); }
+            }
+        }
     }
-    for day in Plans.today: PlanRow {
-        day: day;
-        wide: root.page-width >= 720px;
+    if root.wide: HorizontalLayout {
+        spacing: 20px;
+        height: 290px;
+        ContinueCard {
+            horizontal-stretch: 1;
+            day: root.day;
+        }
+        PlanCard {
+            width: 300px;
+            day: root.day;
+            picked: root.index;
+            pick(k) => { root.picked = k; }
+        }
+    }
+    if !root.wide: VerticalLayout {
+        spacing: 16px;
+        ContinueCard {
+            height: 270px;
+            day: root.day;
+        }
+        PlanCard {
+            height: 280px;
+            day: root.day;
+            picked: root.index;
+            pick(k) => { root.picked = k; }
+        }
     }
 }

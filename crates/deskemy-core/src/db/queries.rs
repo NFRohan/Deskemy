@@ -1840,6 +1840,20 @@ pub fn set_track_target(conn: &Connection, id: &str, target_date: Option<&str>) 
     note_plan_day(conn)
 }
 
+/// The days (local, "YYYY-MM-DD") since `since` (unix seconds) on which a
+/// lecture of a track was finished, by when it was last watched.
+pub fn track_done_days(conn: &Connection, track_id: &str, since: i64) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT date(p.last_watched_at, 'unixepoch', 'localtime')
+           FROM track_courses tc
+           JOIN lectures l ON l.course_id = tc.course_id
+           JOIN progress p ON p.lecture_id = l.id
+          WHERE tc.track_id = ?1 AND p.completed = 1 AND p.last_watched_at >= ?2",
+    )?;
+    let rows = stmt.query_map(params![track_id, since], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// A track's lectures not done yet, in its order (course, section, lecture),
 /// up to `limit`.
 pub fn track_lectures_left(conn: &Connection, track_id: &str, limit: i64) -> Result<Vec<TrackLecture>> {

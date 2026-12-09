@@ -4,8 +4,10 @@
 use crate::course_panel::model;
 use crate::library::{format_duration, pct, LibraryPage};
 use crate::session::Db;
-use crate::{AppWindow, Nav, PickRow, PlanChoice, PlanDay, PlanLecture, Plans, TrackCard, TrackCourseRow, Tracks};
-use chrono::{Local, Months, NaiveDate};
+use crate::{
+    AppWindow, Nav, PickRow, PlanChoice, PlanDay, PlanLecture, PlanWeekDay, Plans, TrackCard, TrackCourseRow, Tracks,
+};
+use chrono::{Datelike, Local, Months, NaiveDate};
 use deskemy_core::db::queries;
 use deskemy_core::domain::{CourseSummary, TrackCourse, TrackDetail};
 use slint::ComponentHandle;
@@ -206,7 +208,38 @@ impl TracksPage {
         let todays = crate::plan::todays_lectures(&day, &upcoming);
         const SHOWN: usize = 4;
         let (lecture, title, started, _) = self.resume(t).unwrap_or_default();
-        let course = next_index(&t.courses).map(|i| t.courses[i].title.clone()).unwrap_or_default();
+        let next_course = next_index(&t.courses).map(|i| &t.courses[i]);
+        let course = next_course.map(|c| c.title.clone()).unwrap_or_default();
+        let days_to = (target - today).num_days();
+        let finish = crate::plan::date_label(target, today);
+        let summary = match day.state {
+            crate::plan::State::Overdue => format!("{} track · past its {finish} finish", t.name),
+            _ if days_to == 0 => format!("{} track · finishing today", t.name),
+            _ => format!(
+                "{} track · {} to your {finish} finish",
+                t.name,
+                if days_to == 1 { "1 day".to_string() } else { format!("{days_to} days") }
+            ),
+        };
+        let (short, encourage) = match day.state {
+            crate::plan::State::Today => (
+                format!("{} to go", crate::plan::amount(day.by_time, day.share - day.done)),
+                if words.note.is_empty() { "Watch a little each day to finish on time.".to_string() } else { words.note.clone() },
+            ),
+            crate::plan::State::Done => (
+                "Done for today".to_string(),
+                if words.note.is_empty() { "That's today's share.".to_string() } else { format!("{}.", words.note) },
+            ),
+            crate::plan::State::Overdue => ("Past its date".to_string(), words.note.clone()),
+            crate::plan::State::Finished => ("Finished".to_string(), String::new()),
+        };
+        let (ring_number, ring_of) = if day.by_time {
+            (((day.done / 60.0).floor() as i64).to_string(), format!("of {}", crate::plan::amount(true, day.share)))
+        } else {
+            ((day.done.round() as i64).to_string(), format!("of {}", crate::plan::amount(false, day.share)))
+        };
+        let ring_percent = if day.state == crate::plan::State::Overdue { 0 } else { words.percent };
+        let week = self.week(&t.id, today, day.state);
         PlanDay {
             state: day.state.name().into(),
             headline: words.headline.into(),
@@ -229,9 +262,60 @@ impl TracksPage {
             next_lecture: lecture.into(),
             next_title: title.into(),
             next_course: course.into(),
+            summary: summary.into(),
+            short: short.into(),
+            encourage: encourage.into(),
+            ring: crate::stats_page::arc(ring_percent, 58.0, 52.0).into(),
+            ring_number: ring_number.into(),
+            ring_of: ring_of.into(),
+            course_image: self.library.image(next_course.and_then(|c| c.thumbnail_path.as_deref())),
+            course_has_image: next_course.is_some_and(|c| c.thumbnail_path.is_some()),
+            course_done: next_course.map_or(0, |c| c.completed_lectures as i32),
+            course_total: next_course.map_or(0, |c| c.lecture_count as i32),
+            course_percent: next_course.map_or(0, |c| pct(c.completed_lectures, c.lecture_count)),
+            week: model(week),
             next_label: if started { "Continue" } else { "Start" }.into(),
             ..none
         }
+    }
+
+    /// This week, Monday to Sunday: the days a lecture of the track was
+    /// finished, today, and the days to come.
+    fn week(&self, track_id: &str, today: NaiveDate, state: crate::plan::State) -> Vec<PlanWeekDay> {
+        let monday = today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64);
+        let since = monday
+            .and_hms_opt(0, 0, 0)
+            .and_then(|t| t.and_local_timezone(Local).earliest())
+            .map_or(0, |t| t.timestamp());
+        let done: Vec<String> = queries::track_done_days(&self.conn(), track_id, since).unwrap_or_default();
+        ["M", "T", "W", "T", "F", "S", "S"]
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let date = monday + chrono::Duration::days(i as i64);
+                let studied = done.iter().any(|d| *d == date.format("%Y-%m-%d").to_string());
+                let state = if date > today {
+                    "future"
+                } else if date == today {
+                    if state == crate::plan::State::Done { "today-done" } else { "today" }
+                } else if studied {
+                    "done"
+                } else {
+                    "missed"
+                };
+                PlanWeekDay { label: (*label).into(), state: state.into() }
+            })
+            .collect()
+    }
+
+    /// The library's "Edit plan": the track, with its plan dialog open.
+    pub fn edit_plan(&self, ui: &AppWindow, id: &str) {
+        self.open(ui, id);
+        let plans = ui.global::<Plans>();
+        let date = plans.get_target_date();
+        plans.set_draft_date(date.clone());
+        self.preview_plan(ui, &date);
+        ui.global::<Tracks>().set_dialog("plan".into());
     }
 
     /// The library's Today: each planned track that isn't finished.

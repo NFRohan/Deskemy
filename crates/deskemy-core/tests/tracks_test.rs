@@ -158,6 +158,10 @@ fn a_study_plan_measures_the_day_from_its_start() {
     assert!(left[0].contains("Linux 3") && left[1].contains("Docker 1") && left[2].contains("Docker 2"), "{left:?}");
     assert_eq!(queries::track_lectures_left(&conn, &id, 1).unwrap().len(), 1);
 
+    // The days a lecture of it was finished: today's.
+    assert_eq!(queries::track_done_days(&conn, &id, 0).unwrap(), [today.clone()]);
+    assert!(queries::track_done_days(&conn, &id, i64::MAX).unwrap().is_empty());
+
     // No plan: nothing kept.
     queries::set_track_target(&conn, &id, None).unwrap();
     assert_eq!(plan(&conn), None);
