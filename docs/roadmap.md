@@ -35,6 +35,9 @@ checklist live in [slint-port.md](slint-port.md).
   section rings, lecture rows), and most of #13: mouse back on every page,
   open folder, selectable title, Hide finished, tag suggestions, tracks by
   most recent use, a course website, track header images. Schema v11.
+- **2.1.4** (2026-12-15) — study plans for career tracks (a finish-by
+  date, each day's share, the library's Welcome back with today's ring and
+  the week), and a new logo. Schema v12.
 
 ## Order of work
 
@@ -265,7 +268,7 @@ palette.
 - [x] **Drag & drop / batch import** — in [2.1](#21). Later, maybe: keep a
   dropped folder of courses as a library root, so courses added to it import
   themselves (needs a place in Settings to list and remove roots).
-- [x] **Study plan** (next release, schema v12) — a career track gets a
+- [x] **Study plan** (2.1.4, schema v12) — a career track gets a
   finish-by date; each day's share is what was left when the day began,
   spread over the days to go, so falling behind or getting ahead moves the
   next days' share. The track page's Study plan card shows today's share,
