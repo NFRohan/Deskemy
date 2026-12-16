@@ -730,3 +730,25 @@ fn resources_paired_by_hand_stay_paired() {
     assert!(!pdf.paired);
     assert_eq!(pdf.lecture_id, Some(lesson_id));
 }
+
+#[test]
+fn a_long_subtitle_line_is_cut_round_its_first_match() {
+    let tmp = tempfile::tempdir().unwrap();
+    let course = tmp.path().join("K8s");
+    fs::create_dir_all(&course).unwrap();
+    touch(&course.join("001 Pods.mp4"));
+    fs::write(
+        course.join("001 Pods.srt"),
+        "1\n00:00:05,000 --> 00:00:07,000\none two three four five six seven, Clusters: nine ten eleven twelve thirteen fourteen\n",
+    )
+    .unwrap();
+    let mut conn = db::open_in_memory().unwrap();
+    Importer::new(Box::new(StubProber)).import_course(&mut conn, None, &course).unwrap();
+    let db = std::sync::Mutex::new(conn);
+    deskemy_core::maintenance::reindex_subtitles(&db).unwrap();
+    let conn = db.lock().unwrap();
+    let hits = db::queries::subtitle_search(&conn, "clust", 10).unwrap();
+    assert_eq!(hits[0].snippet, "…five six seven, [Clusters]: nine ten eleven twelve thirteen fourteen");
+    let hits = db::queries::subtitle_search(&conn, "one fourt", 10).unwrap();
+    assert_eq!(hits[0].snippet, "[one] two three four five six seven, Clusters: nine ten…");
+}

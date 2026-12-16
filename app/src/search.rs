@@ -87,6 +87,9 @@ pub fn show_all(ui: &AppWindow, kind: &str) {
     }
 }
 
+/// The letters a query needs before subtitles are searched.
+const MIN_SPOKEN: usize = 3;
+
 /// Run a search and show its results (an empty query clears them).
 pub fn run(ui: &AppWindow, db: &Db, query: &str) {
     let search = ui.global::<Search>();
@@ -102,7 +105,13 @@ pub fn run(ui: &AppWindow, db: &Db, query: &str) {
         tracing::warn!(error = %e, "search");
         Vec::new()
     });
-    let spoken = queries::subtitle_search_marked(&conn, query, LIMIT, (OPEN, CLOSE)).unwrap_or_default();
+    // What was said: from three letters on. One or two match most of every
+    // subtitle, which costs far more than it shows.
+    let spoken = if query.chars().filter(|c| c.is_alphanumeric()).count() >= MIN_SPOKEN {
+        queries::subtitle_search_marked(&conn, query, LIMIT, (OPEN, CLOSE)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     drop(conn);
 
     search.set_groups(model(

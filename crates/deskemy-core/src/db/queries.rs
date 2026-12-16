@@ -1158,42 +1158,100 @@ pub fn subtitle_search_marked(
     let Some(expr) = fts_match_expr(query, "text") else {
         return Ok(Vec::new());
     };
+    // The best-ranked matches only, without their text: a short prefix can
+    // match most of the index, and a snippet for each of those (worked out
+    // before any LIMIT) took about a second for "a" on a real library.
+    let candidates = (limit * 8).max(200);
+    let mut stmt = conn.prepare_cached(
+        "SELECT rowid, lecture_id, start_ms FROM subtitle_index
+          WHERE subtitle_index MATCH ?1 ORDER BY rank LIMIT ?2",
+    )?;
+    let ranked = stmt
+        .query_map(params![expr, candidates], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     // A lecture's subtitles in several languages share their timing, so one
     // word (a name, a command) matches at the same moment in each: a moment
     // of a lecture (to the second) is one hit, its best-ranked match.
-    let mut stmt = conn.prepare(
-        // (snippet() can't share a query with a window function: the match
-        // runs on its own first, MATERIALIZED, and the moments are picked
-        // from its rows.)
-        "WITH hits AS MATERIALIZED (
-             SELECT si.lecture_id, si.course_id, si.start_ms,
-                    snippet(subtitle_index, 3, ?3, ?4, '…', 10) AS snip, rank AS score
-               FROM subtitle_index si
-              WHERE subtitle_index MATCH ?1),
-         moments AS (
-             SELECT *, ROW_NUMBER() OVER (PARTITION BY lecture_id, start_ms / 1000 ORDER BY score) AS nth
-               FROM hits)
-         SELECT m.lecture_id, m.course_id, c.title, l.title, m.start_ms, m.snip
-           FROM moments m
-           JOIN lectures l ON l.id = m.lecture_id
-           JOIN courses  c ON c.id = m.course_id
-          WHERE m.nth = 1
-          ORDER BY m.score
-          LIMIT ?2",
+    let mut seen = std::collections::HashSet::new();
+    let picked: Vec<i64> = ranked
+        .into_iter()
+        .filter(|(_, lecture, start)| seen.insert((lecture.clone(), start / 1000)))
+        .map(|(rowid, _, _)| rowid)
+        .take(limit.max(0) as usize)
+        .collect();
+    // Then each one's text and titles, by rowid (a direct lookup), and its
+    // snippet worked out here.
+    let terms = match_terms(query);
+    let mut stmt = conn.prepare_cached(
+        "SELECT si.lecture_id, si.course_id, c.title, l.title, si.start_ms, si.text
+           FROM subtitle_index si
+           JOIN lectures l ON l.id = si.lecture_id
+           JOIN courses  c ON c.id = si.course_id
+          WHERE si.rowid = ?1",
     )?;
-    let rows = stmt
-        .query_map(params![expr, limit, open, close], |r| {
-            Ok(SubtitleHit {
-                lecture_id: r.get(0)?,
-                course_id: r.get(1)?,
-                course_title: r.get(2)?,
-                lecture_title: r.get(3)?,
-                start_ms: r.get(4)?,
-                snippet: r.get(5)?,
+    let mut hits = Vec::with_capacity(picked.len());
+    for rowid in picked {
+        let hit = stmt
+            .query_row(params![rowid], |r| {
+                Ok(SubtitleHit {
+                    lecture_id: r.get(0)?,
+                    course_id: r.get(1)?,
+                    course_title: r.get(2)?,
+                    lecture_title: r.get(3)?,
+                    start_ms: r.get(4)?,
+                    snippet: snippet(&r.get::<_, String>(5)?, &terms, open, close),
+                })
             })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+            .optional()?;
+        hits.extend(hit);
+    }
+    Ok(hits)
+}
+
+/// The words of a query as the match uses them: lower case, letters and
+/// digits only (each matches as a prefix).
+fn match_terms(query: &str) -> Vec<String> {
+    query
+        .split_whitespace()
+        .map(|t| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// Up to ten words of `text` around its first match, each matched word
+/// between `open` and `close`, with "…" where words are left out (as FTS5's
+/// snippet() gave).
+fn snippet(text: &str, terms: &[String], open: &str, close: &str) -> String {
+    const WORDS: usize = 10;
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let matches = |word: &str| {
+        let core: String = word.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        !core.is_empty() && terms.iter().any(|t| core.starts_with(t.as_str()))
+    };
+    let first = words.iter().position(|w| matches(w)).unwrap_or(0);
+    let start = first.saturating_sub(3).min(words.len().saturating_sub(WORDS));
+    let end = (start + WORDS).min(words.len());
+    let mut out: Vec<String> = Vec::with_capacity(end - start);
+    for word in &words[start..end] {
+        if !matches(word) {
+            out.push((*word).to_string());
+            continue;
+        }
+        // The mark goes round the word itself, not the punctuation by it.
+        let lead = word.len() - word.trim_start_matches(|c: char| !c.is_alphanumeric()).len();
+        let tail = word.trim_end_matches(|c: char| !c.is_alphanumeric()).len();
+        out.push(format!("{}{open}{}{close}{}", &word[..lead], &word[lead..tail], &word[tail..]));
+    }
+    let mut s = out.join(" ");
+    if start > 0 {
+        s = format!("…{s}");
+    }
+    if end < words.len() {
+        s.push('…');
+    }
+    s
 }
 
 pub fn course_count(conn: &Connection) -> Result<i64> {
