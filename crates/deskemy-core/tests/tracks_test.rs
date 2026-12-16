@@ -168,3 +168,67 @@ fn a_study_plan_measures_the_day_from_its_start() {
     let day: Option<String> = conn.query_row("SELECT plan_day FROM tracks", [], |r| r.get(0)).unwrap();
     assert_eq!(day, None);
 }
+
+#[test]
+fn a_plan_s_day_survives_deleting_or_reimporting_a_course_and_rewatching() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut conn = db::open_in_memory().unwrap();
+    let importer = Importer::new(Box::new(StubProber));
+    let dir = |name: &str, lectures: usize| {
+        let dir = tmp.path().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for i in 1..=lectures {
+            fs::write(dir.join(format!("{i:03} {name} {i}.mp4")), b"x").unwrap();
+        }
+        dir
+    };
+    let linux_dir = dir("Linux", 3);
+    let linux = importer.import_course(&mut conn, None, &linux_dir).unwrap();
+    let docker = importer.import_course(&mut conn, None, &dir("Docker", 2)).unwrap();
+    conn.execute("UPDATE lectures SET duration = 600", []).unwrap();
+    let id = queries::create_track(&conn, "Platform", None).unwrap();
+    queries::add_course_to_track(&conn, &id, &linux).unwrap();
+    queries::add_course_to_track(&conn, &id, &docker).unwrap();
+    queries::set_track_target(&conn, &id, Some("2099-01-01")).unwrap();
+    let plan = |conn: &db::Connection| {
+        let p = queries::get_track(conn, &id).unwrap().unwrap().plan.unwrap();
+        (p.day_left, p.day_lectures)
+    };
+    assert_eq!(plan(&conn), (3000.0, 5));
+
+    // One lecture watched: the day's start stays, what's left drops.
+    let first = queries::get_course_detail(&conn, &linux).unwrap().unwrap().sections[0].lectures[0].id.clone();
+    queries::set_completed(&conn, &first, true).unwrap();
+    assert_eq!(plan(&conn), (3000.0, 5));
+
+    // Re-importing the course (same lectures, its progress kept) leaves the
+    // day's start alone: what was watched still counts.
+    importer.import_course(&mut conn, None, &linux_dir).unwrap();
+    conn.execute("UPDATE lectures SET duration = 600 WHERE duration IS NULL", []).unwrap();
+    let left: f64 = queries::get_track(&conn, &id).unwrap().unwrap().courses.iter().map(|c| c.remaining_seconds).sum();
+    let (start, _) = plan(&conn);
+    assert_eq!(start - left, 600.0, "watched today: one lecture");
+
+    // Deleting a course from the library takes what was left of it out of
+    // the day's start: it isn't counted as watched.
+    queries::delete_course(&conn, &docker).unwrap();
+    let left: f64 = queries::get_track(&conn, &id).unwrap().unwrap().courses.iter().map(|c| c.remaining_seconds).sum();
+    let (start, lectures) = plan(&conn);
+    assert_eq!((start - left, lectures), (600.0, 3));
+
+    // A finished lecture keeps the day it was finished on when it's
+    // watched again (or ticked again).
+    conn.execute("UPDATE progress SET completed_at = 86400", []).unwrap();
+    let lecture = queries::get_course_detail(&conn, &linux).unwrap().unwrap().sections[0].lectures[0].id.clone();
+    queries::save_progress(&conn, &lecture, 42.0, false).unwrap();
+    queries::save_progress(&conn, &lecture, 600.0, true).unwrap();
+    queries::set_completed(&conn, &lecture, true).unwrap();
+    let at: Option<i64> = conn.query_row("SELECT completed_at FROM progress WHERE lecture_id = ?1", [&lecture], |r| r.get(0)).unwrap();
+    assert_eq!(at, Some(86400));
+    // Its day: one day into 1970, in local time.
+    let day: String = conn.query_row("SELECT date(86400, 'unixepoch', 'localtime')", [], |r| r.get(0)).unwrap();
+    assert_eq!(queries::track_done_days(&conn, &id, 0).unwrap(), [day]);
+    // Unticked, it's no longer finished on any day.
+    queries::set_completed(&conn, &lecture, false).unwrap();
+    assert!(queries::track_done_days(&conn, &id, 0).unwrap().is_empty());
+}

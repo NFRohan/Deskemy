@@ -38,7 +38,7 @@ struct Preserved {
     resume_thumbnail_path: Option<String>,
     tags: Vec<String>,
     /// (file_path, content_hash, position_seconds, completed, last_watched_at)
-    progress: Vec<(String, Option<String>, f64, bool, Option<i64>)>,
+    progress: Vec<queries::FileProgress>,
     /// (file_path, content_hash, position_seconds, label, created_at)
     bookmarks: Vec<(String, Option<String>, f64, Option<String>, i64)>,
     /// (file_path, completed_at) of resources marked done
@@ -406,9 +406,9 @@ impl Importer {
             for tag in &p.tags {
                 queries::add_tag(&tx, &course_id, tag)?;
             }
-            for (path, hash, pos, completed, watched) in &p.progress {
-                if let Some(nid) = remap(path, hash) {
-                    queries::restore_progress(&tx, nid, *pos, *completed, *watched)?;
+            for row in &p.progress {
+                if let Some(nid) = remap(&row.file_path, &row.content_hash) {
+                    queries::restore_progress(&tx, nid, row)?;
                 }
             }
             for (path, hash, pos, label, created) in &p.bookmarks {
@@ -434,6 +434,11 @@ impl Importer {
             }
         }
 
+        // delete_course let go of what was left of the course from planned
+        // tracks' day; take in what's left of it now, with progress back.
+        if existing.is_some() {
+            queries::shift_course_plan_days(&tx, &course_id, 1.0)?;
+        }
         tx.commit()?;
         Ok(course_id)
     }

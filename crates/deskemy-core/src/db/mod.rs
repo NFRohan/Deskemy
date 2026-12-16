@@ -12,7 +12,7 @@ pub use rusqlite::Connection;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Current schema version. Bump + add a migration arm when the schema changes.
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE library_roots (
@@ -307,6 +307,25 @@ fn migrate(conn: &Connection) -> Result<()> {
              ALTER TABLE tracks ADD COLUMN plan_day TEXT;
              ALTER TABLE tracks ADD COLUMN plan_day_left REAL;
              ALTER TABLE tracks ADD COLUMN plan_day_lectures INTEGER;",
+        )?;
+    }
+    if version < 13 {
+        tx.execute_batch(
+            // When a lecture was first finished: last_watched_at moves on
+            // whenever it's watched again. Until now that was the best guess.
+            "ALTER TABLE progress ADD COLUMN completed_at INTEGER;
+             UPDATE progress SET completed_at = last_watched_at WHERE completed = 1;
+             -- History, and the stats' recent focus, by when.
+             CREATE INDEX IF NOT EXISTS idx_progress_watched ON progress(last_watched_at);
+             -- Which course each subtitle cue belongs to: the index's
+             -- course_id can't be looked up (FTS5 UNINDEXED), so clearing a
+             -- course's cues scanned every cue in the library.
+             CREATE TABLE subtitle_cue_course (
+                 cue       INTEGER PRIMARY KEY,
+                 course_id TEXT NOT NULL
+             );
+             INSERT INTO subtitle_cue_course (cue, course_id) SELECT rowid, course_id FROM subtitle_index;
+             CREATE INDEX idx_subtitle_cue_course ON subtitle_cue_course(course_id);",
         )?;
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

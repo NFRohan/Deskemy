@@ -137,9 +137,13 @@ pub fn relocate_course(
 }
 
 pub fn delete_course(conn: &Connection, id: &str) -> Result<()> {
+    // A planned track loses what's left of the course from today's start, so
+    // it isn't counted as watched (a re-import puts it back: shift_course_plan_days).
+    note_plan_day(conn)?;
+    shift_course_plan_days(conn, id, -1.0)?;
     // The FTS tables have no FK, so clear their rows explicitly.
     conn.execute("DELETE FROM search_index WHERE course_id = ?1", params![id])?;
-    conn.execute("DELETE FROM subtitle_index WHERE course_id = ?1", params![id])?;
+    clear_course_subtitle_index(conn, id)?;
     conn.execute("DELETE FROM courses WHERE id = ?1", params![id])?;
     Ok(())
 }
@@ -507,20 +511,35 @@ pub fn lecture_file_path(conn: &Connection, lecture_id: &str) -> Result<Option<S
 }
 
 /// (file_path, position_seconds, completed, last_watched_at) per progress row.
-/// (file_path, content_hash, position_seconds, completed, last_watched_at) per
-/// progress row — content_hash lets a renamed file keep its progress.
-pub fn progress_with_files(
-    conn: &Connection,
-    course_id: &str,
-) -> Result<Vec<(String, Option<String>, f64, bool, Option<i64>)>> {
+/// A lecture's progress, by its file, kept through a re-import.
+#[derive(Debug, Clone)]
+pub struct FileProgress {
+    pub file_path: String,
+    /// Lets a renamed file keep its progress.
+    pub content_hash: Option<String>,
+    pub position_seconds: f64,
+    pub completed: bool,
+    pub last_watched_at: Option<i64>,
+    pub completed_at: Option<i64>,
+}
+
+/// Each progress row of a course, by its lecture's file.
+pub fn progress_with_files(conn: &Connection, course_id: &str) -> Result<Vec<FileProgress>> {
     let mut stmt = conn.prepare(
-        "SELECT l.file_path, l.content_hash, p.position_seconds, p.completed, p.last_watched_at
+        "SELECT l.file_path, l.content_hash, p.position_seconds, p.completed, p.last_watched_at, p.completed_at
            FROM progress p JOIN lectures l ON l.id = p.lecture_id
           WHERE l.course_id = ?1",
     )?;
     let rows = stmt
         .query_map(params![course_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0, r.get(4)?))
+            Ok(FileProgress {
+                file_path: r.get(0)?,
+                content_hash: r.get(1)?,
+                position_seconds: r.get(2)?,
+                completed: r.get::<_, i64>(3)? != 0,
+                last_watched_at: r.get(4)?,
+                completed_at: r.get(5)?,
+            })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
@@ -572,17 +591,11 @@ pub fn set_last_lecture_id(conn: &Connection, course_id: &str, lecture_id: &str)
     Ok(())
 }
 
-pub fn restore_progress(
-    conn: &Connection,
-    lecture_id: &str,
-    position_seconds: f64,
-    completed: bool,
-    last_watched_at: Option<i64>,
-) -> Result<()> {
+pub fn restore_progress(conn: &Connection, lecture_id: &str, p: &FileProgress) -> Result<()> {
     conn.execute(
-        "INSERT INTO progress (lecture_id, position_seconds, completed, last_watched_at)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![lecture_id, position_seconds, completed as i64, last_watched_at],
+        "INSERT INTO progress (lecture_id, position_seconds, completed, last_watched_at, completed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![lecture_id, p.position_seconds, p.completed as i64, p.last_watched_at, p.completed_at],
     )?;
     Ok(())
 }
@@ -1097,6 +1110,7 @@ pub fn search_index_count(conn: &Connection) -> Result<i64> {
 
 pub fn clear_subtitle_index(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM subtitle_index", [])?;
+    conn.execute("DELETE FROM subtitle_cue_course", [])?;
     Ok(())
 }
 
@@ -1117,8 +1131,14 @@ pub fn subtitle_files(conn: &Connection, course_id: Option<&str>) -> Result<Vec<
     Ok(rows)
 }
 
+/// A course's subtitle cues, found by the lookup (the index can't look up
+/// its own course_id: it would scan every cue).
 pub fn clear_course_subtitle_index(conn: &Connection, course_id: &str) -> Result<()> {
-    conn.execute("DELETE FROM subtitle_index WHERE course_id = ?1", params![course_id])?;
+    conn.execute(
+        "DELETE FROM subtitle_index WHERE rowid IN (SELECT cue FROM subtitle_cue_course WHERE course_id = ?1)",
+        params![course_id],
+    )?;
+    conn.execute("DELETE FROM subtitle_cue_course WHERE course_id = ?1", params![course_id])?;
     Ok(())
 }
 
@@ -1129,16 +1149,20 @@ pub fn insert_subtitle_cue(
     start_ms: i64,
     text: &str,
 ) -> Result<()> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO subtitle_index (lecture_id, course_id, start_ms, text)
          VALUES (?1, ?2, ?3, ?4)",
-        params![lecture_id, course_id, start_ms, text],
-    )?;
+    )?
+    .execute(params![lecture_id, course_id, start_ms, text])?;
+    conn.prepare_cached("INSERT INTO subtitle_cue_course (cue, course_id) VALUES (last_insert_rowid(), ?1)")?
+        .execute(params![course_id])?;
     Ok(())
 }
 
+/// The number of cues, from the index's own table of one row per cue (a
+/// COUNT(*) of the index itself reads every cue's text).
 pub fn subtitle_index_count(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row("SELECT COUNT(*) FROM subtitle_index", [], |r| r.get(0))?)
+    Ok(conn.query_row("SELECT COUNT(*) FROM subtitle_index_docsize", [], |r| r.get(0))?)
 }
 
 /// Full-text search over subtitle cues; returns snippet + jump timestamp.
@@ -1505,12 +1529,14 @@ pub fn save_progress(
     // as the day began.
     note_plan_day(conn)?;
     conn.execute(
-        "INSERT INTO progress (lecture_id, position_seconds, completed, last_watched_at)
-         VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO progress (lecture_id, position_seconds, completed, last_watched_at, completed_at)
+         VALUES (?1, ?2, ?3, ?4, CASE WHEN ?3 THEN ?4 END)
          ON CONFLICT(lecture_id) DO UPDATE SET
            position_seconds = excluded.position_seconds,
            completed = MAX(progress.completed, excluded.completed),
-           last_watched_at = excluded.last_watched_at",
+           last_watched_at = excluded.last_watched_at,
+           completed_at = CASE WHEN progress.completed = 0 AND excluded.completed = 1
+                               THEN excluded.last_watched_at ELSE progress.completed_at END",
         params![lecture_id, position_seconds, completed as i64, now()],
     )?;
     Ok(())
@@ -1520,11 +1546,14 @@ pub fn save_progress(
 pub fn set_completed(conn: &Connection, lecture_id: &str, completed: bool) -> Result<()> {
     note_plan_day(conn)?;
     conn.execute(
-        "INSERT INTO progress (lecture_id, position_seconds, completed, last_watched_at)
-         VALUES (?1, 0, ?2, ?3)
+        "INSERT INTO progress (lecture_id, position_seconds, completed, last_watched_at, completed_at)
+         VALUES (?1, 0, ?2, ?3, CASE WHEN ?2 THEN ?3 END)
          ON CONFLICT(lecture_id) DO UPDATE SET
            completed = excluded.completed,
-           last_watched_at = excluded.last_watched_at",
+           last_watched_at = excluded.last_watched_at,
+           completed_at = CASE WHEN excluded.completed = 0 THEN NULL
+                               WHEN progress.completed = 1 THEN progress.completed_at
+                               ELSE excluded.last_watched_at END",
         params![lecture_id, completed as i64, now()],
     )?;
     Ok(())
@@ -1884,6 +1913,21 @@ fn shift_plan_day(conn: &Connection, track_id: &str, course_id: &str, sign: f64)
     Ok(())
 }
 
+/// A course came into (`sign` 1) or left (-1) the library, or was re-imported
+/// (left, then came back as it is now): every planned track holding it
+/// takes in, or lets go of, what's left of it from today's start, so the
+/// day's progress stays what was watched.
+pub fn shift_course_plan_days(conn: &Connection, course_id: &str, sign: f64) -> Result<()> {
+    let tracks: Vec<String> = conn
+        .prepare("SELECT track_id FROM track_courses WHERE course_id = ?1")?
+        .query_map(params![course_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for track in tracks {
+        shift_plan_day(conn, &track, course_id, sign)?;
+    }
+    Ok(())
+}
+
 /// Set (Some: "YYYY-MM-DD") or clear a track's finish-by date. A new plan
 /// starts its day now; a changed date keeps the day's start, so what was
 /// already watched today still counts.
@@ -1899,14 +1943,15 @@ pub fn set_track_target(conn: &Connection, id: &str, target_date: Option<&str>) 
 }
 
 /// The days (local, "YYYY-MM-DD") since `since` (unix seconds) on which a
-/// lecture of a track was finished, by when it was last watched.
+/// lecture of a track was finished (first finished: watching it again
+/// doesn't move it).
 pub fn track_done_days(conn: &Connection, track_id: &str, since: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
-        "SELECT DISTINCT date(p.last_watched_at, 'unixepoch', 'localtime')
+        "SELECT DISTINCT date(p.completed_at, 'unixepoch', 'localtime')
            FROM track_courses tc
            JOIN lectures l ON l.course_id = tc.course_id
            JOIN progress p ON p.lecture_id = l.id
-          WHERE tc.track_id = ?1 AND p.completed = 1 AND p.last_watched_at >= ?2",
+          WHERE tc.track_id = ?1 AND p.completed = 1 AND p.completed_at >= ?2",
     )?;
     let rows = stmt.query_map(params![track_id, since], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)

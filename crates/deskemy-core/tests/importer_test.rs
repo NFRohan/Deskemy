@@ -752,3 +752,32 @@ fn a_long_subtitle_line_is_cut_round_its_first_match() {
     let hits = db::queries::subtitle_search(&conn, "one fourt", 10).unwrap();
     assert_eq!(hits[0].snippet, "[one] two three four five six seven, Clusters: nine ten…");
 }
+
+#[test]
+fn a_course_s_subtitle_cues_clear_without_touching_another_s() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut conn = db::open_in_memory().unwrap();
+    let importer = Importer::new(Box::new(StubProber));
+    let mut course = |name: &str, word: &str| {
+        let dir = tmp.path().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        touch(&dir.join("001 One.mp4"));
+        fs::write(dir.join("001 One.srt"), format!("1\n00:00:01,000 --> 00:00:02,000\n{word} here\n\n2\n00:00:03,000 --> 00:00:04,000\n{word} again\n")).unwrap();
+        importer.import_course(&mut conn, None, &dir).unwrap()
+    };
+    let a = course("A", "pangolin");
+    let b = course("B", "quokka");
+    let db = std::sync::Mutex::new(conn);
+    assert_eq!(deskemy_core::maintenance::reindex_subtitles(&db).unwrap(), 4);
+    let conn = db.lock().unwrap();
+    assert_eq!(db::queries::subtitle_index_count(&conn).unwrap(), 4);
+    db::queries::clear_course_subtitle_index(&conn, &a).unwrap();
+    assert_eq!(db::queries::subtitle_index_count(&conn).unwrap(), 2);
+    assert!(db::queries::subtitle_search(&conn, "pangolin", 10).unwrap().is_empty());
+    assert_eq!(db::queries::subtitle_search(&conn, "quokka", 10).unwrap().len(), 2);
+    // Deleting the other course clears its cues too.
+    db::queries::delete_course(&conn, &b).unwrap();
+    assert_eq!(db::queries::subtitle_index_count(&conn).unwrap(), 0);
+    let left: i64 = conn.query_row("SELECT COUNT(*) FROM subtitle_cue_course", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0);
+}

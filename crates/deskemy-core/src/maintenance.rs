@@ -86,20 +86,41 @@ fn index_subtitles(db: &Mutex<Connection>, course_id: Option<&str>) -> Result<i6
         })
         .collect();
 
-    let mut conn = lock(db);
-    let tx = conn.transaction()?;
-    match course_id {
-        Some(id) => queries::clear_course_subtitle_index(&tx, id)?,
-        None => queries::clear_subtitle_index(&tx)?,
-    }
+    // Written a few thousand cues at a time, each batch its own transaction,
+    // letting go of the lock between them: the app (pages, search, the
+    // player's progress saves) shares it, and a whole library's cues took
+    // seconds in one go.
+    const BATCH: usize = 5_000;
+    let cues: Vec<(&str, &str, i64, &str)> = parsed
+        .iter()
+        .flat_map(|(lecture, course, cues)| cues.iter().map(move |(start, text)| (lecture.as_str(), course.as_str(), *start, text.as_str())))
+        .collect();
+    let mut batches = cues.chunks(BATCH);
     let mut total = 0i64;
-    for (lecture, course, cues) in parsed {
-        for (start_ms, text) in cues {
-            queries::insert_subtitle_cue(&tx, &lecture, &course, start_ms, &text)?;
+    {
+        // The clearing and the first batch together: never an empty index
+        // for a course that has cues.
+        let mut conn = lock(db);
+        let tx = conn.transaction()?;
+        match course_id {
+            Some(id) => queries::clear_course_subtitle_index(&tx, id)?,
+            None => queries::clear_subtitle_index(&tx)?,
+        }
+        for (lecture, course, start_ms, text) in batches.next().unwrap_or_default() {
+            queries::insert_subtitle_cue(&tx, lecture, course, *start_ms, text)?;
             total += 1;
         }
+        tx.commit()?;
     }
-    tx.commit()?;
+    for batch in batches {
+        let mut conn = lock(db);
+        let tx = conn.transaction()?;
+        for (lecture, course, start_ms, text) in batch {
+            queries::insert_subtitle_cue(&tx, lecture, course, *start_ms, text)?;
+            total += 1;
+        }
+        tx.commit()?;
+    }
     Ok(total)
 }
 
