@@ -6,7 +6,7 @@
 use crate::db::{lock, queries};
 use crate::importer::Importer;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
+use notify_debouncer_mini::{new_debouncer, DebounceEventResult, DebouncedEventKind, Debouncer};
 use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -38,7 +38,15 @@ impl LibraryWatcher {
     pub fn start(host: Arc<dyn RescanHost>) -> Result<Self, notify_debouncer_mini::notify::Error> {
         let debouncer = new_debouncer(Duration::from_secs(2), move |res: DebounceEventResult| {
             if let Ok(events) = res {
-                let paths: Vec<PathBuf> = events.into_iter().map(|e| e.path).collect();
+                // Only once a path has gone quiet (Any). AnyContinuous comes
+                // every couple of seconds while a file is still being written
+                // (a course being copied in): re-importing then probed the
+                // half-written file and re-imported the course over and over.
+                let paths: Vec<PathBuf> =
+                    events.into_iter().filter(|e| e.kind == DebouncedEventKind::Any).map(|e| e.path).collect();
+                if paths.is_empty() {
+                    return;
+                }
                 if rescan(&*host, &paths) {
                     host.changed();
                 }

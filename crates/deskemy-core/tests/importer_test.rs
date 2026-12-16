@@ -781,3 +781,22 @@ fn a_course_s_subtitle_cues_clear_without_touching_another_s() {
     let left: i64 = conn.query_row("SELECT COUNT(*) FROM subtitle_cue_course", [], |r| r.get(0)).unwrap();
     assert_eq!(left, 0);
 }
+
+#[test]
+fn import_progress_counts_up_to_every_video() {
+    let tmp = tempfile::tempdir().unwrap();
+    let course = tmp.path().join("Big");
+    fs::create_dir_all(&course).unwrap();
+    for i in 1..=9 {
+        touch(&course.join(format!("{i:03} Lecture.mp4")));
+    }
+    let conn = db::open_in_memory().unwrap();
+    let importer = Importer::new(Box::new(StubProber));
+    let snap = importer.read_snapshot(&conn, &course).unwrap();
+    let seen = std::sync::Mutex::new(Vec::new());
+    let plan = importer.build(&course, &snap, true, |done, total| seen.lock().unwrap().push((done, total))).unwrap();
+    assert_eq!(plan.lecture_count(), 9);
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(seen.last(), Some(&(9, 9)));
+    assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "never goes back: {seen:?}");
+}

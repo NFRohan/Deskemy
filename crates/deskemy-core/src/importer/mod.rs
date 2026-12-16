@@ -505,6 +505,40 @@ impl Importer {
     /// Build the in-memory section/lecture plan (ordered, cleaned, probed).
     /// Files whose path + size + mtime match `prior` reuse its metadata.
     /// `progress` is called `(done, total)` as each video is processed.
+    /// Probe `paths` on a few threads, reporting each one done (after
+    /// `already` that needed none) through `progress` on this thread.
+    fn probe_all(
+        &self,
+        paths: &[&Path],
+        already: usize,
+        total: usize,
+        progress: &impl Fn(usize, usize),
+    ) -> HashMap<PathBuf, Result<crate::media::MediaMetadata>> {
+        const WORKERS: usize = 4;
+        progress(already, total);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results = Mutex::new(HashMap::new());
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            for _ in 0..WORKERS.min(paths.len()) {
+                let done_tx = done_tx.clone();
+                let (next, results) = (&next, &results);
+                scope.spawn(move || loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(path) = paths.get(i) else { break };
+                    let meta = self.prober.probe(path);
+                    results.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), meta);
+                    let _ = done_tx.send(());
+                });
+            }
+            drop(done_tx);
+            for (n, ()) in done_rx.iter().enumerate() {
+                progress(already + n + 1, total);
+            }
+        });
+        results.into_inner().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn plan_sections(
         &self,
         scan: &ScannedTree,
@@ -522,7 +556,23 @@ impl Importer {
         }
 
         let total = scan.files.iter().filter(|f| f.kind == FileKind::Video).count();
-        let mut done = 0usize;
+        // An unchanged file (size + mtime) with a duration keeps what it had,
+        // so files imported before mpv was available (no duration) get
+        // probed again on a rescan.
+        let reusable = |v: &ScannedFile| {
+            prior
+                .get(&v.path.to_string_lossy().to_string())
+                .filter(|p| p.size == Some(v.size as i64) && p.mtime == Some(v.mtime) && p.duration.is_some())
+        };
+        // Probe the rest a few at a time: each probe mostly waits on mpv
+        // loading the file (about 0.1 s), so they overlap well.
+        let to_probe: Vec<&Path> = scan
+            .files
+            .iter()
+            .filter(|f| f.kind == FileKind::Video && reusable(f).is_none())
+            .map(|f| f.path.as_path())
+            .collect();
+        let mut probed = self.probe_all(&to_probe, total - to_probe.len(), total, progress);
 
         let mut keys: Vec<String> = videos_by_key.keys().cloned().collect();
         keys.sort_by_key(|k| section_sort_key(k));
@@ -545,12 +595,7 @@ impl Importer {
                 let path = v.path.to_string_lossy().to_string();
                 let size = v.size as i64;
 
-                // Reuse metadata when the file is unchanged (size + mtime) AND
-                // we already have a duration — so files imported before mpv was
-                // available (no duration) get re-probed on rescan.
-                let reuse = prior.get(&path).filter(|p| {
-                    p.size == Some(size) && p.mtime == Some(v.mtime) && p.duration.is_some()
-                });
+                let reuse = reusable(v);
                 let (container, video_codec, playable, duration, chapters) = match reuse {
                     Some(p) => (
                         p.container.clone(),
@@ -560,7 +605,9 @@ impl Importer {
                         p.chapters.clone(),
                     ),
                     None => {
-                        let meta = self.prober.probe(&v.path)?;
+                        let meta = probed
+                            .remove(v.path.as_path())
+                            .unwrap_or_else(|| self.prober.probe(&v.path))?;
                         (
                             (!meta.container.is_empty()).then(|| meta.container.clone()),
                             meta.video_codec.clone(),
@@ -604,8 +651,6 @@ impl Importer {
                     chapters,
                 });
 
-                done += 1;
-                progress(done, total);
             }
 
             sections.push(PlannedSection {
