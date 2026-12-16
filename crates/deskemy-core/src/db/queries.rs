@@ -1805,6 +1805,55 @@ pub fn set_track_header(conn: &Connection, id: &str, path: Option<&str>) -> Resu
     Ok(())
 }
 
+/// Every track's (id, name), in the tracks list's order: for a filter or a
+/// picker, without the list's per-course aggregates.
+pub fn track_names(conn: &Connection) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare_cached("SELECT id, name FROM tracks ORDER BY last_used_at DESC, created_at DESC")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// The tracks with a study plan, in the tracks list's order.
+pub fn planned_track_ids(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id FROM tracks WHERE target_date IS NOT NULL ORDER BY last_used_at DESC, created_at DESC",
+    )?;
+    let rows = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// The lecture a course goes on with, as its page's Resume picks it: where
+/// it was left off, else the first unfinished one that plays, else the
+/// first. (id, title, whether it was left off somewhere.)
+pub fn resume_lecture(conn: &Connection, course_id: &str) -> Result<Option<(String, String, bool)>> {
+    let left_off = conn
+        .prepare_cached(
+            "SELECT l.id, l.title FROM courses c JOIN lectures l ON l.id = c.last_lecture_id AND l.course_id = c.id
+              WHERE c.id = ?1",
+        )?
+        .query_row(params![course_id], |r| Ok((r.get(0)?, r.get(1)?, true)))
+        .optional()?;
+    if left_off.is_some() {
+        return Ok(left_off);
+    }
+    let first = |unfinished: bool| -> Result<Option<(String, String, bool)>> {
+        Ok(conn
+            .prepare_cached(
+                "SELECT l.id, l.title FROM lectures l
+                   JOIN sections s ON s.id = l.section_id
+                   LEFT JOIN progress p ON p.lecture_id = l.id
+                  WHERE l.course_id = ?1 AND (?2 = 0 OR (COALESCE(p.completed, 0) = 0 AND l.playable = 1))
+                  ORDER BY s.position, l.position LIMIT 1",
+            )?
+            .query_row(params![course_id, unfinished as i64], |r| Ok((r.get(0)?, r.get(1)?, false)))
+            .optional()?)
+    };
+    match first(true)? {
+        Some(found) => Ok(Some(found)),
+        None => first(false),
+    }
+}
+
 /// A track was used (opened): it goes to the top of the list.
 pub fn touch_track(conn: &Connection, id: &str) -> Result<()> {
     conn.execute("UPDATE tracks SET last_used_at = ?2 WHERE id = ?1", params![id, now()])?;

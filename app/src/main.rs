@@ -481,6 +481,21 @@ fn main() -> Result<(), slint::PlatformError> {
     wire_search(&ui, &db, &course, player.session(), &viewer);
     wire_course(&ui, &course, player.session(), &importing);
 
+    // A new day: today's plan (the library's Welcome back, the open track's
+    // card) moves on even with the app left open overnight.
+    let day_watch = slint::Timer::default();
+    let (t, weak) = (tracks.clone(), ui.as_weak());
+    let shown_for = std::cell::Cell::new(chrono::Local::now().date_naive());
+    day_watch.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(60), move || {
+        let today = chrono::Local::now().date_naive();
+        if today != shown_for.replace(today) {
+            if let Some(ui) = weak.upgrade() {
+                t.show_today(&ui);
+                t.refresh(&ui);
+            }
+        }
+    });
+
     log_launch_window(&ui);
     let result = ui.run();
     // Quitting from the mini player: keep where it sat for next time.

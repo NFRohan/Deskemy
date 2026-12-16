@@ -187,16 +187,15 @@ impl TracksPage {
     /// the course is under way, seconds left in it).
     fn resume(&self, t: &TrackDetail) -> Option<(String, String, bool, f64)> {
         let c = &t.courses[next_index(&t.courses)?];
-        let detail = queries::get_course_detail(&self.conn(), &c.id).ok().flatten()?;
-        let lecture = crate::course_page::next_lecture(&detail)?;
+        let (id, title, left_off) = queries::resume_lecture(&self.conn(), &c.id).ok().flatten()?;
         // Started: something finished, or left off partway.
-        let started = c.completed_lectures > 0 || detail.last_lecture_id.is_some();
-        Some((lecture.id.clone(), lecture.title.clone(), started, c.remaining_seconds))
+        let started = c.completed_lectures > 0 || left_off;
+        Some((id, title, started, c.remaining_seconds))
     }
 
     /// What a track's plan asks of today, for its card and the library's
     /// Today (state "" without a plan).
-    fn plan_day(&self, t: &TrackDetail, today: NaiveDate) -> PlanDay {
+    fn plan_day(&self, t: &TrackDetail, today: NaiveDate, resume: Option<(String, String, bool, f64)>) -> PlanDay {
         let none = PlanDay { track_id: t.id.clone().into(), track_name: t.name.clone().into(), ..PlanDay::default() };
         let Some(plan) = &t.plan else { return none };
         let Some(target) = crate::plan::parse_date(&plan.target_date) else { return none };
@@ -207,7 +206,7 @@ impl TracksPage {
         let upcoming = queries::track_lectures_left(&self.conn(), &t.id, 200).unwrap_or_default();
         let todays = crate::plan::todays_lectures(&day, &upcoming);
         const SHOWN: usize = 4;
-        let (lecture, title, started, _) = self.resume(t).unwrap_or_default();
+        let (lecture, title, started, _) = resume.unwrap_or_default();
         let next_course = next_index(&t.courses).map(|i| &t.courses[i]);
         let course = next_course.map(|c| c.title.clone()).unwrap_or_default();
         let days_to = (target - today).num_days();
@@ -324,16 +323,14 @@ impl TracksPage {
             tracing::warn!(error = %e, "note plan day");
         }
         let today = today();
-        let planned: Vec<String> = queries::list_tracks(&self.conn())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|t| t.plan.is_some())
-            .map(|t| t.id)
-            .collect();
+        let planned = queries::planned_track_ids(&self.conn()).unwrap_or_default();
         let days: Vec<PlanDay> = planned
             .iter()
             .filter_map(|id| queries::get_track(&self.conn(), id).ok().flatten())
-            .map(|t| self.plan_day(&t, today))
+            .map(|t| {
+                let resume = self.resume(&t);
+                self.plan_day(&t, today, resume)
+            })
             .filter(|d| d.state != "finished" && !d.state.is_empty())
             .collect();
         ui.global::<Plans>().set_today(model(days));
@@ -492,10 +489,11 @@ impl TracksPage {
         page.set_time_left(left_label.into());
         // The course to work on next, and the lecture it resumes at.
         page.set_next_index(next.map_or(-1, |i| i as i32));
-        let (lecture, lecture_title, started, course_left) = self.resume(&t).unwrap_or_default();
+        let resume = self.resume(&t);
+        let (lecture, lecture_title, started, course_left) = resume.clone().unwrap_or_default();
         let plans = ui.global::<Plans>();
         plans.set_target_date(t.plan.as_ref().map(|p| p.target_date.clone()).unwrap_or_default().into());
-        plans.set_track(self.plan_day(&t, today()));
+        plans.set_track(self.plan_day(&t, today(), resume));
         plans.set_choices(model(choices(today())));
         page.set_next_lecture(lecture.into());
         page.set_next_lecture_title(lecture_title.into());

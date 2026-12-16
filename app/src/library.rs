@@ -181,11 +181,12 @@ impl LibraryPage {
                 tracing::error!(error = %e, "list courses");
                 Vec::new()
             });
-            (courses, queries::list_tracks(&conn).unwrap_or_default())
+            let used = queries::all_thumbnail_paths(&conn).unwrap_or_default();
+            self.prune_images(&used);
+            (courses, queries::track_names(&conn).unwrap_or_default())
         };
         let lib = ui.global::<Library>();
         lib.set_tags(model(all_tags(&courses).into_iter().map(Into::into).collect()));
-        let tracks: Vec<(String, String)> = tracks.into_iter().map(|t| (t.id, t.name)).collect();
         let options = std::iter::once((String::new(), "All tracks".to_string()))
             .chain(tracks.iter().cloned())
             .map(|(value, label)| SelectOption { value: value.into(), label: label.into() })
@@ -280,19 +281,43 @@ impl LibraryPage {
         self.courses.borrow()
     }
 
-    /// A thumbnail, decoded once and kept.
+    /// A thumbnail, decoded once (shrunk to the most it's shown at) and kept.
     pub fn image(&self, path: Option<&str>) -> slint::Image {
         let Some(path) = path else { return slint::Image::default() };
-        self.images
-            .borrow_mut()
-            .entry(path.to_string())
-            .or_insert_with(|| slint::Image::load_from_path(std::path::Path::new(path)).unwrap_or_default())
-            .clone()
+        self.images.borrow_mut().entry(path.to_string()).or_insert_with(|| load_image(path)).clone()
+    }
+
+    /// Let go of images nothing in the library uses any more (a replaced
+    /// cover, a deleted course's, a removed header).
+    fn prune_images(&self, used: &[String]) {
+        let used: std::collections::HashSet<&str> = used.iter().map(String::as_str).collect();
+        self.images.borrow_mut().retain(|path, _| used.contains(path.as_str()));
     }
 }
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> slint::ModelRc<T> {
     crate::course_panel::model(items)
+}
+
+/// The most a cover or header is shown at: the widest track banner.
+const IMAGE_MAX: (u32, u32) = (1280, 720);
+
+/// An image file, shrunk to fit IMAGE_MAX: covers are often full-size
+/// screenshots (a 4K one is 33 MB decoded) for cards a few hundred pixels
+/// wide.
+pub fn load_image(path: &str) -> slint::Image {
+    let decoded = match image::open(path) {
+        Ok(decoded) => decoded,
+        Err(e) => {
+            tracing::debug!(error = %e, path, "image");
+            return slint::Image::default();
+        }
+    };
+    let (w, h) = IMAGE_MAX;
+    let decoded = if decoded.width() > w || decoded.height() > h { decoded.thumbnail(w, h) } else { decoded };
+    let rgba = decoded.into_rgba8();
+    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(rgba.as_raw(), rgba.width(), rgba.height());
+    slint::Image::from_rgba8(buffer)
 }
 
 /// Lectures to try when opening a course, best first: where it was left off

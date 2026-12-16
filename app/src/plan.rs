@@ -52,7 +52,9 @@ pub struct Day {
 /// lectures of the track not done now.
 pub fn day(plan: &TrackPlan, target: NaiveDate, today: NaiveDate, left: f64, lectures_left: i64) -> Day {
     // Some known duration (a minute or more): plan in time, else in lectures.
-    let by_time = plan.day_left >= 60.0;
+    // Lectures too once only ones of unknown length are left (time would
+    // read as nothing left with lectures to go).
+    let by_time = plan.day_left >= 60.0 && !(left < 1.0 && lectures_left > 0);
     let (start, now) =
         if by_time { (plan.day_left, left) } else { (plan.day_lectures as f64, lectures_left as f64) };
     let days_left = (target - today).num_days() + 1;
@@ -187,13 +189,17 @@ pub fn todays_lectures<'a>(d: &Day, left: &'a [TrackLecture]) -> Vec<&'a TrackLe
         return Vec::new();
     }
     let mut to_go = d.share - d.done;
+    // A lecture of unknown length counts as the others' average, so the
+    // list doesn't fill up with lectures that never make up the time.
+    let known: Vec<f64> = left.iter().map(|l| l.duration).filter(|d| *d > 0.0).collect();
+    let typical = if known.is_empty() { d.share.max(1.0) } else { known.iter().sum::<f64>() / known.len() as f64 };
     let mut out = Vec::new();
     for l in left {
         if to_go <= 0.0 && !out.is_empty() {
             break;
         }
         out.push(l);
-        to_go -= if d.by_time { l.duration } else { 1.0 };
+        to_go -= if !d.by_time { 1.0 } else if l.duration > 0.0 { l.duration } else { typical };
     }
     out
 }
@@ -299,6 +305,20 @@ mod tests {
         assert_eq!(todays_lectures(&d, &left).len(), 1);
         // Done for today: none.
         assert!(todays_lectures(&Day { state: State::Done, ..d }, &left).is_empty());
+        // Lectures of unknown length count as the others' average (20 min):
+        // 50 minutes is still three of them, not the whole list.
+        let mixed = [lecture("x", 0.0), lecture("y", 0.0), lecture("z", 0.0), lecture("a", 1200.0), lecture("b", 0.0)];
+        let d = Day { share: 3000.0, ..d };
+        assert_eq!(todays_lectures(&d, &mixed).len(), 3);
+    }
+
+    #[test]
+    fn only_lectures_of_unknown_length_left_counts_lectures() {
+        // Time was known at the day's start, but what's left has none.
+        let d = day(&plan(1200.0, 3), date("2027-01-10"), date("2027-01-09"), 0.0, 2);
+        assert_eq!((d.by_time, d.share, d.done), (false, 2.0, 1.0));
+        let w = words(&d, date("2027-01-10"), date("2027-01-09"));
+        assert_eq!(w.headline, "1 lecture to go today");
     }
 
     #[test]

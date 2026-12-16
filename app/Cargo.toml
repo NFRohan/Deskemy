@@ -14,6 +14,8 @@ path = "src/main.rs"
 [dependencies]
 # Library, import, persistence and libmpv bindings — shared with the Tauri app.
 deskemy-core = { path = "../crates/deskemy-core" }
+# Covers and headers shrunk to the size they're shown at (Slint's own copy).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 
 # raw-window-handle-06: native dialogs open modal over the window.
 # renderer-skia-opengl: Skia draws text hinted and properly antialiased

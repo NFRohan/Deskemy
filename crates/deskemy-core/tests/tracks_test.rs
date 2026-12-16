@@ -232,3 +232,35 @@ fn a_plan_s_day_survives_deleting_or_reimporting_a_course_and_rewatching() {
     queries::set_completed(&conn, &lecture, false).unwrap();
     assert!(queries::track_done_days(&conn, &id, 0).unwrap().is_empty());
 }
+
+#[test]
+fn resume_lecture_picks_as_the_course_page_does() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut conn = db::open_in_memory().unwrap();
+    let dir = tmp.path().join("Linux");
+    fs::create_dir_all(&dir).unwrap();
+    for i in 1..=3 {
+        fs::write(dir.join(format!("{i:03} Linux {i}.mp4")), b"x").unwrap();
+    }
+    let course = Importer::new(Box::new(StubProber)).import_course(&mut conn, None, &dir).unwrap();
+    let ids: Vec<String> = queries::get_course_detail(&conn, &course).unwrap().unwrap().sections[0]
+        .lectures
+        .iter()
+        .map(|l| l.id.clone())
+        .collect();
+    let pick = |conn: &db::Connection| queries::resume_lecture(conn, &course).unwrap().map(|(id, _, left_off)| (id, left_off));
+    // Nothing yet: the first.
+    assert_eq!(pick(&conn), Some((ids[0].clone(), false)));
+    // The first done: the first unfinished.
+    queries::set_completed(&conn, &ids[0], true).unwrap();
+    assert_eq!(pick(&conn), Some((ids[1].clone(), false)));
+    // Left off somewhere: there.
+    queries::set_last_lecture(&conn, &course, &ids[2]).unwrap();
+    assert_eq!(pick(&conn), Some((ids[2].clone(), true)));
+    // All done and nowhere left off: the first.
+    conn.execute("UPDATE courses SET last_lecture_id = NULL", []).unwrap();
+    for id in &ids {
+        queries::set_completed(&conn, id, true).unwrap();
+    }
+    assert_eq!(pick(&conn), Some((ids[0].clone(), false)));
+}

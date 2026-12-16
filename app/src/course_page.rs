@@ -480,7 +480,7 @@ impl CoursePage {
                 return (image.clone(), true);
             }
         }
-        let image = slint::Image::load_from_path(std::path::Path::new(path)).unwrap_or_default();
+        let image = crate::library::load_image(path);
         *cached = Some((path.to_string(), image.clone()));
         (image, true)
     }
