@@ -267,10 +267,14 @@ impl Surface {
             let _state = GlState::save(gl);
             unsafe {
                 // Errors pending from the renderer would be blamed on mpv.
-                let before = gl_errors(gl);
-                if !before.is_empty() && !self.warned_before {
-                    self.warned_before = true;
-                    tracing::warn!(errors = ?before, "GL errors pending before mpv's frame");
+                // Checked until the first is logged: glGetError can stall a
+                // threaded GL driver, and every frame paid for it.
+                if !self.warned_before {
+                    let before = gl_errors(gl);
+                    if !before.is_empty() {
+                        self.warned_before = true;
+                        tracing::warn!(errors = ?before, "GL errors pending before mpv's frame");
+                    }
                 }
                 reset_for_mpv(gl);
             }
@@ -278,10 +282,12 @@ impl Surface {
                 tracing::warn!(error = %e, "mpv render");
                 return;
             }
-            let after = unsafe { gl_errors(gl) };
-            if !after.is_empty() && !self.warned_after {
-                self.warned_after = true;
-                tracing::warn!(errors = ?after, "GL errors from mpv's frame");
+            if !self.warned_after {
+                let after = unsafe { gl_errors(gl) };
+                if !after.is_empty() {
+                    self.warned_after = true;
+                    tracing::warn!(errors = ?after, "GL errors from mpv's frame");
+                }
             }
             self.rendered = true;
         }
@@ -913,8 +919,11 @@ fn pump_events(mpv: &Mpv, session: &Session, seeks: &Arc<Seeks>, stats_open: &At
     let mut filling = false;
     // The lecture's resources are offered ahead of its end (as last shown).
     let mut offered = false;
+    // Nothing loaded (the library, the app in the tray): look once a second,
+    // not five times. mpv ends the wait as soon as a lecture is opened.
+    let mut idle = false;
     loop {
-        let event = mpv.wait_event(0.2);
+        let event = mpv.wait_event(if idle { 1.0 } else { 0.2 });
         if !event.is_null() {
             match unsafe { (*event).event_id } {
                 MPV_EVENT_SHUTDOWN => break,
@@ -932,6 +941,7 @@ fn pump_events(mpv: &Mpv, session: &Session, seeks: &Arc<Seeks>, stats_open: &At
 
         let reading = seeks.reading();
         let s = State::sample(mpv);
+        idle = s.position.is_none() && !session.is_loaded();
         let (loop_a, loop_b) = crate::ab_loop::read(mpv);
         session.track_end(s.at_end, s.position.is_some());
         session.tick(s.position, s.duration, s.paused);

@@ -1101,6 +1101,19 @@ pub fn stats(conn: &Connection) -> Result<LibraryStats> {
     })
 }
 
+/// Whether the search index has a row for each course, section, lecture
+/// and resource (counted from its own table of one row per entry: cheap).
+pub fn search_index_in_step(conn: &Connection) -> Result<bool> {
+    let indexed: i64 = conn.query_row("SELECT COUNT(*) FROM search_index_docsize", [], |r| r.get(0))?;
+    let entities: i64 = conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM courses) + (SELECT COUNT(*) FROM sections)
+              + (SELECT COUNT(*) FROM lectures) + (SELECT COUNT(*) FROM attachments)",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(indexed == entities)
+}
+
 pub fn search_index_count(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM search_index", [], |r| r.get(0))?)
 }

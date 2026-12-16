@@ -1294,10 +1294,14 @@ fn open_library(ui: &AppWindow) -> (Db, settings::Config) {
         Some(Ok(mut conn)) => {
             tracing::info!(db = %db_path.as_ref().unwrap().display(), "database ready");
             repair_titles(&mut conn);
-            // As the Tauri app: cheap for a local library, and keeps search in
-            // step with the base tables.
-            if let Err(e) = db::queries::rebuild_search_index(&conn) {
-                tracing::warn!(error = %e, "rebuild search index");
+            // Search kept in step with the base tables: rebuilt only when it
+            // isn't (an entry missing, from an older version or a failed
+            // write), not on every launch.
+            if !db::queries::search_index_in_step(&conn).unwrap_or(false) {
+                tracing::info!("search index out of step: rebuilding");
+                if let Err(e) = db::queries::rebuild_search_index(&conn) {
+                    tracing::warn!(error = %e, "rebuild search index");
+                }
             }
             Some(conn)
         }

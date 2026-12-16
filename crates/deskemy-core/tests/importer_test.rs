@@ -800,3 +800,18 @@ fn import_progress_counts_up_to_every_video() {
     assert_eq!(seen.last(), Some(&(9, 9)));
     assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "never goes back: {seen:?}");
 }
+
+#[test]
+fn the_search_index_knows_when_it_is_out_of_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let course = tmp.path().join("K8s");
+    fs::create_dir_all(&course).unwrap();
+    touch(&course.join("001 Pods.mp4"));
+    let mut conn = db::open_in_memory().unwrap();
+    Importer::new(Box::new(StubProber)).import_course(&mut conn, None, &course).unwrap();
+    assert!(db::queries::search_index_in_step(&conn).unwrap());
+    conn.execute("DELETE FROM search_index WHERE kind = 'lecture'", []).unwrap();
+    assert!(!db::queries::search_index_in_step(&conn).unwrap());
+    db::queries::rebuild_search_index(&conn).unwrap();
+    assert!(db::queries::search_index_in_step(&conn).unwrap());
+}

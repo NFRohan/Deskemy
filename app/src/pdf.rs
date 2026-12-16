@@ -23,6 +23,17 @@ const ZOOMS: &[f32] = &[0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.
 const RENDER_AROUND: usize = 1;
 const KEEP_AROUND: usize = 3;
 
+/// The most pixels a page is rendered at: about 16 MP (64 MB). An A4 page
+/// at 300% on a 1.5x display would otherwise be 22 MP, 89 MB.
+const MAX_PIXELS: f32 = 16_000_000.0;
+
+/// How many pages either side of the view keep their pixels: fewer when
+/// they're large (zoomed in), so scrolling a zoomed PDF doesn't hold
+/// hundreds of MB.
+pub fn keep_around(render_width: u32) -> usize {
+    if render_width > 2048 { 1 } else { KEEP_AROUND }
+}
+
 /// Whether a file is one the viewer opens.
 pub fn is_pdf(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
@@ -343,7 +354,7 @@ impl Viewer {
         let target = render_width(width, ui.window().scale_factor());
         let around = |n: usize| (first.saturating_sub(n), (last + n).min(pages.len() - 1));
         let (render_from, render_to) = around(RENDER_AROUND);
-        let (keep_from, keep_to) = around(KEEP_AROUND);
+        let (keep_from, keep_to) = around(keep_around(target));
         let keep = |p: usize| (keep_from..=keep_to).contains(&p);
         {
             let mut work = self.shared.work();
@@ -562,8 +573,12 @@ fn render(
     width: u32,
 ) -> Result<Rendered, pdfium_render::prelude::PdfiumError> {
     use pdfium_render::prelude::{PdfPageIndex, PdfRenderConfig, Pixels};
-    let config = PdfRenderConfig::new().set_target_width(width as Pixels).render_form_data(true);
     let page = doc.pages().get(page as PdfPageIndex)?;
+    // No more than MAX_PIXELS, whatever the zoom: a narrower render of a
+    // tall page.
+    let aspect = (page.height().value / page.width().value.max(1.0)).max(0.01);
+    let width = width.min((MAX_PIXELS / aspect).sqrt() as u32).max(64);
+    let config = PdfRenderConfig::new().set_target_width(width as Pixels).render_form_data(true);
     let bitmap = page.render_with_config(&config)?;
     let (w, h) = (bitmap.width().max(0) as u32, bitmap.height().max(0) as u32);
     let links = links(&page, &config, w, h);
@@ -719,6 +734,10 @@ mod tests {
         assert_eq!(at(20, 100), Rgba8Pixel { r: 0, g: 0, b: 255, a: 255 });
         assert_eq!(at(380, 100), Rgba8Pixel { r: 255, g: 255, b: 255, a: 255 });
         assert!(render(&doc, 1, 400).is_err(), "there's one page");
+        // However wide it's asked for, a page stays within MAX_PIXELS.
+        let (big, _) = render(&doc, 0, 4096).unwrap();
+        assert!((big.width() * big.height()) as f32 <= MAX_PIXELS * 1.01, "{}x{}", big.width(), big.height());
+        assert_eq!((keep_around(1200), keep_around(4096)), (KEEP_AROUND, 1));
 
         // Not a PDF, or not there: said plainly.
         let junk = tmp.path().join("junk.pdf");
