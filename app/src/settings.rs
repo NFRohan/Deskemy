@@ -2,7 +2,7 @@
 //! routes/settings.
 
 use crate::course_panel::model;
-use crate::dialogs::{self, Picked};
+use crate::dialogs::{self, Ask, Picked};
 use crate::session::Db;
 use crate::{AppWindow, Playback, Prefs, SelectOption, Theme};
 use deskemy_core::config::AppConfig;
@@ -12,6 +12,7 @@ use deskemy_core::{backup, courses, db, paths};
 use slint::ComponentHandle;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The one config, shared by the pages and the player (which reads the
@@ -222,7 +223,7 @@ impl SettingsPage {
     /// Run a page action by key. Maintenance runs in the background; its
     /// result line, fresh storage figures and (when the library changed) the
     /// library follow.
-    pub fn run(&self, ui: &AppWindow, key: &str) {
+    pub fn run(self: &Rc<Self>, ui: &AppWindow, key: &str) {
         match key {
             "export" => return self.export(ui),
             "import" => return self.choose_import(ui),
@@ -262,52 +263,37 @@ impl SettingsPage {
         show_storage(ui, &self.db, self.data_dir.as_deref());
     }
 
-    fn export(&self, ui: &AppWindow) {
+    fn export(self: &Rc<Self>, ui: &AppWindow) {
         if self.data_dir.is_none() {
             ui.global::<Prefs>().invoke_set_result("export".into(), "Not available without a data folder.".into());
             return;
         }
-        let dest = match dialogs::pick("export backup", || {
-            rfd::FileDialog::new()
-                .set_title("Export backup")
-                .set_file_name("deskemy-backup.zip")
-                .add_filter("Deskemy backup", &["zip"])
-                .set_parent(&ui.window().window_handle())
-                .save_file()
-        }) {
-            Picked::Chosen(dest) => dest,
-            Picked::Cancelled => return,
-            Picked::Unavailable(why) => {
-                ui.global::<Prefs>().invoke_set_result("export".into(), why.into());
-                return;
-            }
-        };
-        self.spawn(ui, "export".into(), move |db, dir| match dir {
-            Some(dir) => export(db, dir, &dest),
-            None => "Not available without a data folder.".into(),
+        let page = self.clone();
+        dialogs::ask(ui, Ask::SaveBackup, "Export backup", move |ui, picked| match picked {
+            Picked::Chosen(dest) => page.spawn(ui, "export".into(), move |db, dir| match dir {
+                Some(dir) => export(db, dir, &dest),
+                None => "Not available without a data folder.".into(),
+            }),
+            Picked::Cancelled => {}
+            Picked::Unavailable(why) => ui.global::<Prefs>().invoke_set_result("export".into(), why.into()),
         });
     }
 
     /// Pick a backup, then ask before replacing the library with it.
-    fn choose_import(&self, ui: &AppWindow) {
-        let src = match dialogs::pick("import backup", || {
-            rfd::FileDialog::new()
-                .set_title("Import backup")
-                .add_filter("Deskemy backup", &["zip"])
-                .set_parent(&ui.window().window_handle())
-                .pick_file()
-        }) {
-            Picked::Chosen(src) => src,
-            Picked::Cancelled => return,
-            Picked::Unavailable(why) => {
-                ui.global::<Prefs>().set_result_import(why.into());
-                return;
+    fn choose_import(self: &Rc<Self>, ui: &AppWindow) {
+        let page = self.clone();
+        dialogs::ask(ui, Ask::Backup, "Import backup", move |ui, picked| {
+            let prefs = ui.global::<Prefs>();
+            match picked {
+                Picked::Chosen(src) => {
+                    *page.import_from.borrow_mut() = Some(src);
+                    prefs.set_result_import("".into());
+                    prefs.set_import_confirm(true);
+                }
+                Picked::Cancelled => {}
+                Picked::Unavailable(why) => prefs.set_result_import(why.into()),
             }
-        };
-        *self.import_from.borrow_mut() = Some(src);
-        let prefs = ui.global::<Prefs>();
-        prefs.set_result_import("".into());
-        prefs.set_import_confirm(true);
+        });
     }
 
     /// Stage the chosen backup and close; `main` relaunches, and the next

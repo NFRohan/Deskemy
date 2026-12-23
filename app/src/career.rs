@@ -2,6 +2,7 @@
 //! routes/tracks and routes/tracks/[id].
 
 use crate::course_panel::model;
+use crate::dialogs::{self, Ask, Picked};
 use crate::library::{format_duration, pct, LibraryPage};
 use crate::session::Db;
 use crate::{
@@ -134,28 +135,23 @@ impl TracksPage {
 
     /// Pick a header image for the open track: copied into the thumbnail
     /// cache, as course covers are.
-    pub fn pick_header(&self, ui: &AppWindow) {
+    pub fn pick_header(self: &Rc<Self>, ui: &AppWindow) {
         let Some(id) = self.id.borrow().clone() else { return };
-        let file = match crate::dialogs::pick("track header", || {
-            rfd::FileDialog::new()
-                .set_title("Choose a header image")
-                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
-                .set_parent(&ui.window().window_handle())
-                .pick_file()
-        }) {
-            crate::dialogs::Picked::Chosen(file) => file,
-            crate::dialogs::Picked::Cancelled => return,
-            crate::dialogs::Picked::Unavailable(why) => {
-                ui.global::<Tracks>().set_header_error(why.into());
-                return;
-            }
-        };
+        let page = self.clone();
+        dialogs::ask(ui, Ask::Image, "Choose a header image", move |ui, picked| match picked {
+            Picked::Chosen(file) => page.header_from(ui, &id, &file),
+            Picked::Cancelled => {}
+            Picked::Unavailable(why) => ui.global::<Tracks>().set_header_error(why.into()),
+        });
+    }
+
+    fn header_from(&self, ui: &AppWindow, id: &str, file: &std::path::Path) {
         let stored = (|| -> Result<(), String> {
             let dir = self.thumbs_dir.as_ref().ok_or("no data directory to store the image in")?;
-            let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
             let ext = file.extension().and_then(|e| e.to_str());
             let path = deskemy_core::thumbnails::store(dir, &bytes, ext).map_err(|e| e.to_string())?;
-            queries::set_track_header(&self.conn(), &id, Some(&path.to_string_lossy())).map_err(|e| e.to_string())
+            queries::set_track_header(&self.conn(), id, Some(&path.to_string_lossy())).map_err(|e| e.to_string())
         })();
         let page = ui.global::<Tracks>();
         match stored {

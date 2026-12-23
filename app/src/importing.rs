@@ -5,7 +5,7 @@
 //! tick which, then they import one after another. Also hosts the folder
 //! watcher (auto-rescan), which shares the importer.
 
-use crate::dialogs::{self, Picked};
+use crate::dialogs::{self, Ask, Picked};
 use crate::library::format_duration;
 use crate::session::{Db, Session};
 use crate::settings::{self, Config};
@@ -234,7 +234,7 @@ impl Importing {
 
     /// Add Folder: pick a folder and add it. During a batch it shows the
     /// batch again instead.
-    pub fn add_folder(&self, ui: &AppWindow) {
+    pub fn add_folder(self: &std::rc::Rc<Self>, ui: &AppWindow) {
         let import = ui.global::<Import>();
         if import.get_batch_running() {
             import.set_batch_open(true);
@@ -243,20 +243,12 @@ impl Importing {
         if !self.ready(ui) {
             return;
         }
-        let folder = match dialogs::pick("add folder", || {
-            rfd::FileDialog::new()
-                .set_title("Add a course folder")
-                .set_parent(&ui.window().window_handle())
-                .pick_folder()
-        }) {
-            Picked::Chosen(folder) => folder,
-            Picked::Cancelled => return,
-            Picked::Unavailable(why) => {
-                import.set_error(why.into());
-                return;
-            }
-        };
-        self.add(ui, vec![folder]);
+        let importing = self.clone();
+        dialogs::ask(ui, Ask::Folder, "Add a course folder", move |ui, picked| match picked {
+            Picked::Chosen(folder) => importing.add(ui, vec![folder]),
+            Picked::Cancelled => {}
+            Picked::Unavailable(why) => ui.global::<Import>().set_error(why.into()),
+        });
     }
 
     /// Add picked or dropped folders: one course goes to the preview, several

@@ -157,7 +157,7 @@ pub fn show_running(_dir: &Path, pid: Option<u32>) {
             ShowWindow(search.found, SW_RESTORE);
         }
     }
-    crate::bring_to_front(search.found);
+    crate::desktop::bring_to_front(search.found);
 }
 
 /// Whether `pid` runs the same program as this process (by file name).

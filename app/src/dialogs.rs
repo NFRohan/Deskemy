@@ -1,4 +1,5 @@
-// File and folder dialogs (rfd). rfd returns `None` both when the user
+// File and folder dialogs: rfd, or on Android the app's own file browser
+// (files.rs), as Android has no paths to give from its. rfd returns `None` both when the user
 // cancels and when the dialog never opened at all (#10: on Linux, no session
 // bus for the desktop portal and no zenity to fall back on), so a broken
 // dialog looked like a button that did nothing. `pick` checks first whether a
@@ -10,12 +11,64 @@ pub enum Picked<T> {
     /// Closed without a choice: nothing to say to the user.
     Cancelled,
     /// The dialog can't open here; the message says why, for the user.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Unavailable(String),
+}
+
+/// What to ask for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    Folder,
+    /// An image file (a cover, a header).
+    Image,
+    /// A backup to import.
+    Backup,
+    /// Where to save a backup.
+    SaveBackup,
+}
+
+/// The images covers and headers can be.
+pub const IMAGES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+
+/// Ask for a file or folder, then run `then` with the answer: straight away
+/// on the desktop, where the dialog blocks; on Android once the app's own
+/// file browser (files.rs) is answered.
+#[cfg(not(target_os = "android"))]
+pub fn ask(
+    ui: &crate::AppWindow,
+    ask: Ask,
+    title: &str,
+    then: impl FnOnce(&crate::AppWindow, Picked<std::path::PathBuf>) + 'static,
+) {
+    use slint::ComponentHandle;
+    let picked = pick(title, || {
+        let dialog = rfd::FileDialog::new().set_title(title).set_parent(&ui.window().window_handle());
+        match ask {
+            Ask::Folder => dialog.pick_folder(),
+            Ask::Image => dialog.add_filter("Images", &IMAGES).pick_file(),
+            Ask::Backup => dialog.add_filter("Deskemy backup", &["zip"]).pick_file(),
+            Ask::SaveBackup => {
+                dialog.set_file_name("deskemy-backup.zip").add_filter("Deskemy backup", &["zip"]).save_file()
+            }
+        }
+    });
+    then(ui, picked);
+}
+
+#[cfg(target_os = "android")]
+pub fn ask(
+    ui: &crate::AppWindow,
+    ask: Ask,
+    title: &str,
+    then: impl FnOnce(&crate::AppWindow, Picked<std::path::PathBuf>) + 'static,
+) {
+    crate::files::browse(ui, ask, title, then);
 }
 
 /// Open a dialog (`show` runs rfd) unless it can't open here. `what` names it
 /// in the log.
-pub fn pick<T>(what: &str, show: impl FnOnce() -> Option<T>) -> Picked<T> {
+#[cfg(not(target_os = "android"))]
+fn pick<T>(what: &str, show: impl FnOnce() -> Option<T>) -> Picked<T> {
     if let Some(why) = unavailable() {
         tracing::warn!(dialog = what, why, "file dialog can't open");
         return Picked::Unavailable(why);
@@ -62,7 +115,7 @@ fn no_file_chooser() -> Option<String> {
     Some("No file dialog here: install xdg-desktop-portal-gtk (or -kde), or zenity.".into())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn no_file_chooser() -> Option<String> {
     None
 }
@@ -93,7 +146,7 @@ fn unavailable() -> Option<String> {
     Some("No file dialog here: it needs a desktop session (D-Bus) or zenity.".into())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn unavailable() -> Option<String> {
     None
 }

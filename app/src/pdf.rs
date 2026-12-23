@@ -185,7 +185,7 @@ impl Viewer {
     /// else in its default app.
     pub fn open_resource(&self, ui: &AppWindow, item: &ResourceItem, from: Opener) {
         if !is_pdf(&item.path) || library().is_none() {
-            crate::open_resource(&item.path);
+            crate::platform::open_file(&item.path);
             return;
         }
         self.open(ui, &item.path);
@@ -289,7 +289,7 @@ impl Viewer {
     pub fn open_outside(&self) {
         let path = self.state.borrow().path.clone();
         if !path.is_empty() {
-            crate::open_resource(&path);
+            crate::platform::open_file(&path);
         }
     }
 
@@ -330,9 +330,7 @@ impl Viewer {
             self.go_to(ui, i64::from(page));
         } else if let Some(Target::Web(url)) = web(url) {
             tracing::info!(%url, "pdf link");
-            if let Err(e) = open::that_detached(&url) {
-                tracing::warn!(error = %e, %url, "open pdf link");
-            }
+            crate::platform::open_url(&url);
         }
     }
 

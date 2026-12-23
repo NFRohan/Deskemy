@@ -672,7 +672,7 @@ fn wire_controls(ui: &AppWindow, session: &Arc<Session>, mpv: &Arc<Mpv>, seeks: 
     let weak = ui.as_weak();
     playback.on_cursor_hidden(move |hidden| {
         if let Some(ui) = weak.upgrade() {
-            set_cursor_visible(&ui, !hidden);
+            crate::platform::set_cursor_visible(&ui, !hidden);
         }
     });
 
@@ -690,7 +690,7 @@ fn wire_controls(ui: &AppWindow, session: &Arc<Session>, mpv: &Arc<Mpv>, seeks: 
                 ui.global::<Playback>().invoke_leave_mini();
             }
             // The pages always show the pointer, however the player left it.
-            set_cursor_visible(&ui, true);
+            crate::platform::set_cursor_visible(&ui, true);
             ui.window().set_fullscreen(false);
             ui.global::<Playback>().set_fullscreen(false);
             // Nothing left open for the next lecture played.
@@ -1130,10 +1130,4 @@ fn native_display(ui: &AppWindow) -> NativeDisplay {
         Ok(RawDisplayHandle::Wayland(w)) => NativeDisplay::Wayland(w.display.as_ptr()),
         _ => NativeDisplay::None,
     }
-}
-
-/// Show or hide the pointer over the window.
-fn set_cursor_visible(ui: &AppWindow, visible: bool) {
-    use slint::winit_030::WinitWindowAccessor;
-    ui.window().with_winit_window(|w| w.set_cursor_visible(visible));
 }

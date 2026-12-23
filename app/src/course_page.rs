@@ -2,7 +2,7 @@
 //! `routes/course/[id]/+page.svelte`.
 
 use crate::course_panel::model;
-use crate::dialogs::{self, Picked};
+use crate::dialogs::{self, Ask, Picked};
 use crate::library::{format_duration, pct};
 use crate::session::Db;
 use crate::settings::{self, Config};
@@ -499,7 +499,7 @@ impl CoursePage {
     pub fn open_folder(&self) {
         let Some(id) = self.id() else { return };
         match queries::course_folder(&self.conn(), &id) {
-            Ok(Some(folder)) => crate::open_resource(&folder),
+            Ok(Some(folder)) => crate::platform::open_file(&folder),
             Ok(None) => {}
             Err(e) => tracing::warn!(error = %e, "course folder"),
         }
@@ -550,9 +550,7 @@ impl CoursePage {
         let Some(id) = self.id() else { return };
         let url = queries::course_homepage(&self.conn(), &id).ok().flatten();
         if let Some(url) = url.as_deref().and_then(homepage) {
-            if let Err(e) = open::that_detached(&url) {
-                tracing::warn!(error = %e, %url, "open homepage");
-            }
+            crate::platform::open_url(&url);
         }
     }
 
@@ -577,23 +575,22 @@ impl CoursePage {
     }
 
     /// Upload a cover from an image file.
-    pub fn pick_cover(&self, ui: &AppWindow) {
-        let file = match dialogs::pick("cover", || {
-            rfd::FileDialog::new()
-                .set_title("Choose a course cover")
-                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
-                .set_parent(&ui.window().window_handle())
-                .pick_file()
-        }) {
-            Picked::Chosen(file) => file,
-            Picked::Cancelled => return,
-            Picked::Unavailable(why) => {
-                ui.global::<Course>().set_cover_error(why.into());
-                return;
+    /// `changed` runs once a file was chosen.
+    pub fn pick_cover(self: &Rc<Self>, ui: &AppWindow, changed: impl FnOnce(&AppWindow) + 'static) {
+        let page = self.clone();
+        dialogs::ask(ui, Ask::Image, "Choose a course cover", move |ui, picked| match picked {
+            Picked::Chosen(file) => {
+                page.cover_from(ui, &file);
+                changed(ui);
             }
-        };
+            Picked::Cancelled => {}
+            Picked::Unavailable(why) => ui.global::<Course>().set_cover_error(why.into()),
+        });
+    }
+
+    fn cover_from(&self, ui: &AppWindow, file: &std::path::Path) {
         let ext = file.extension().and_then(|e| e.to_str()).map(str::to_owned);
-        let stored = std::fs::read(&file)
+        let stored = std::fs::read(file)
             .map_err(|e| format!("{}: {e}", file.display()))
             .and_then(|bytes| self.store_cover(&bytes, ext.as_deref()));
         self.cover_done(ui, stored);
@@ -632,22 +629,22 @@ impl CoursePage {
     }
 
     /// Point a Missing course at the folder it moved to.
-    pub fn relocate(&self, ui: &AppWindow) {
+    /// `moved` runs once it has been.
+    pub fn relocate(self: &Rc<Self>, ui: &AppWindow, moved: impl FnOnce(&AppWindow) + 'static) {
         let Some(id) = self.id() else { return };
-        let folder = match dialogs::pick("locate folder", || {
-            rfd::FileDialog::new()
-                .set_title("Where is this course now?")
-                .set_parent(&ui.window().window_handle())
-                .pick_folder()
-        }) {
-            Picked::Chosen(folder) => folder,
-            Picked::Cancelled => return,
-            Picked::Unavailable(why) => {
-                ui.global::<Course>().set_relocate_error(why.into());
-                return;
+        let page = self.clone();
+        dialogs::ask(ui, Ask::Folder, "Where is this course now?", move |ui, picked| match picked {
+            Picked::Chosen(folder) => {
+                page.relocate_to(ui, &id, &folder);
+                moved(ui);
             }
-        };
-        let result = courses::relocate(&self.conn(), &id, &folder.to_string_lossy());
+            Picked::Cancelled => {}
+            Picked::Unavailable(why) => ui.global::<Course>().set_relocate_error(why.into()),
+        });
+    }
+
+    fn relocate_to(&self, ui: &AppWindow, id: &str, folder: &std::path::Path) {
+        let result = courses::relocate(&self.conn(), id, &folder.to_string_lossy());
         let page = ui.global::<Course>();
         match result {
             Ok(_) => page.set_relocate_error("".into()),
@@ -774,7 +771,14 @@ impl CoursePage {
     }
 }
 
+/// The clipboard's image, as image file bytes.
+#[cfg(target_os = "android")]
+fn clipboard_png() -> Result<Vec<u8>, String> {
+    crate::android::clipboard_image().ok_or_else(|| "There's no image on the clipboard.".to_string())
+}
+
 /// The clipboard's image, as PNG bytes.
+#[cfg(not(target_os = "android"))]
 fn clipboard_png() -> Result<Vec<u8>, String> {
     let image = arboard::Clipboard::new()
         .and_then(|mut clipboard| clipboard.get_image())

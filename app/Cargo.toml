@@ -7,6 +7,12 @@ license = "MIT"
 edition = "2021"
 publish = false
 
+# The app itself. Android builds it as a shared library
+# (`cargo rustc --lib --crate-type cdylib`, scripts/build-apk.sh).
+[lib]
+name = "deskemy_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "deskemy"
 path = "src/main.rs"
