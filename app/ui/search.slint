@@ -264,10 +264,6 @@ export component SearchPage inherits Flickable {
                             background: line-touch.has-hover ? Theme.surface-container : Theme.surface-container-low;
                             accessible-role: button;
                             accessible-label: line.snippet;
-                            line-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { Search.play-at(line.lecture, line.start); }
-                            }
                             HorizontalLayout {
                                 padding-left: 16px;
                                 padding-right: 16px;
@@ -305,6 +301,11 @@ export component SearchPage inherits Flickable {
                                         overflow: elide;
                                     }
                                 }
+                            }
+                            // Over the row: StyledText takes the clicks on its words.
+                            line-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Search.play-at(line.lecture, line.start); }
                             }
                         }
                     }
