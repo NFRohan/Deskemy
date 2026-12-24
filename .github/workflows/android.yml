@@ -1,0 +1,44 @@
+# Builds the Android app (docs/android-port.md), so a change to the shared code
+# can't break it unseen. CI only: the APK is a "Deskemy Dev" one, signed with a
+# throwaway key, kept as an artifact.
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "crates/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["app/**", "crates/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # The runner has the Android SDK and an NDK.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+
+      - name: libmpv and PDFium
+        run: sh app/scripts/get-android-libs.sh
+
+      - name: APK
+        run: bash app/scripts/build-apk.sh --dev
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-dev-apk
+          path: app/target/packages/*.apk
+          if-no-files-found: error

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- scripts/build-apk.sh fills in @LABEL@ and @ID@, the versions and the SDK levels. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.spooksy.deskemy">
+
+    <!-- Courses are played, indexed and watched where they are, by their
+         paths: the system's file picker gives none. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Updates, checked on GitHub. Nothing else goes online. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- A lecture that keeps playing with the screen off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <application
+        android:label="@LABEL@"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Deskemy"
+        android:appCategory="video"
+        android:allowBackup="false"
+        android:extractNativeLibs="false"
+        android:hasFragileUserData="true"
+        android:resizeableActivity="true"
+        android:supportsRtl="false">
+
+        <!-- configChanges: every one, so Android never restarts the activity
+             (and the player) for a rotation, a resize or a theme. -->
+        <activity
+            android:name="com.spooksy.deskemy.DeskemyActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|layoutDirection|locale|touchscreen|colorMode|mcc|mnc"
+            android:supportsPictureInPicture="true"
+            android:windowSoftInputMode="adjustNothing">
+            <meta-data android:name="android.app.lib_name" android:value="deskemy_app" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name="com.spooksy.deskemy.PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Hands a course's file to another app (open a resource, install an
+             update), one at a time and read-only. -->
+        <provider
+            android:name="com.spooksy.deskemy.FileProvider"
+            android:authorities="@ID@.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>
