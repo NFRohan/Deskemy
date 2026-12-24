@@ -441,14 +441,18 @@ impl TracksPage {
         }
         let detail = queries::get_track(&self.conn(), &id).ok().flatten();
         let page = ui.global::<Tracks>();
+        // Any page's changes refresh the track last opened: the title bar is
+        // only its while it shows.
         let nav = ui.global::<Nav>();
-        nav.set_crumb_targets(model(vec!["tracks".into(), "".into()]));
+        if nav.get_page() == "track" {
+            let name = detail.as_ref().map_or("Track", |t| t.name.as_str());
+            nav.set_crumb_targets(model(vec!["tracks".into(), "".into()]));
+            nav.set_crumbs(model(vec!["Career Tracks".into(), name.into()]));
+        }
         let Some(t) = detail else {
             page.set_found(false);
-            nav.set_crumbs(model(vec!["Career Tracks".into(), "Track".into()]));
             return;
         };
-        nav.set_crumbs(model(vec!["Career Tracks".into(), t.name.clone().into()]));
 
         let done: i64 = t.courses.iter().map(|c| c.completed_lectures).sum();
         let total: i64 = t.courses.iter().map(|c| c.lecture_count).sum();
