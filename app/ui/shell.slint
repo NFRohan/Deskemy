@@ -2,6 +2,7 @@
 // Tauri app's TopBar.svelte / Sidebar.svelte.
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 import { AddFolderButton, Import } from "import.slint";
 
 /// Window actions (carried out in Rust) and the state their buttons show.
@@ -32,13 +33,13 @@ export global Nav {
 component WindowButton inherits Rectangle {
     in property <string> label;
     in property <image> icon;
-    in property <length> icon-size: 16px;
+    in property <length> icon-size: Device.touch ? 20px : 16px;
     in property <bool> danger;
     callback clicked;
 
-    width: 28px;
-    height: 28px;
-    border-radius: 4px;
+    width: Device.touch ? 44px : 28px;
+    height: self.width;
+    border-radius: Device.touch ? 22px : 4px;
     background: touch.has-hover ? (root.danger ? Theme.error.transparentize(0.2) : Theme.surface-container-highest)
         : transparent;
     accessible-role: button;
@@ -220,10 +221,12 @@ export component TitleBar inherits Rectangle {
     in property <bool> back-button;
     callback back();
 
-    height: 48px;
+    height: 48px + Device.inset-top;
     background: Theme.surface;
 
     WindowMoveArea {
+        y: Device.inset-top;
+        height: 48px;
         TouchArea {
             double-clicked => { WindowChrome.toggle-maximize(); }
         }
@@ -232,7 +235,7 @@ export component TitleBar inherits Rectangle {
             // Room for the window buttons, which sit in a corner: on macOS
             // the left one (64px), elsewhere the right one (3 x 46px).
             padding-left: (WindowChrome.mac && root.at-left-edge ? 64px : 0px) + (root.back-button ? 8px : 16px);
-            padding-right: WindowChrome.mac ? 16px : 3 * 46px + 8px;
+            padding-right: WindowChrome.mac || Device.android ? 16px : 3 * 46px + 8px;
             spacing: 6px;
 
             if root.back-button: HorizontalLayout {
@@ -278,7 +281,7 @@ export component TitleBar inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
         }
 
-        if !WindowChrome.mac: WindowButtons {
+        if !WindowChrome.mac && !Device.android: WindowButtons {
             x: parent.width - 3 * 46px;
             y: 0;
             width: 3 * 46px;
@@ -311,7 +314,7 @@ component NavItem inherits Rectangle {
     in property <bool> collapsed;
     callback clicked;
 
-    height: 40px;
+    height: Device.touch ? 48px : 40px;
     border-top-right-radius: 4px;
     border-bottom-right-radius: 4px;
     background: root.active ? Theme.surface-container-high : touch.has-hover ? Theme.surface-container-highest : transparent;
@@ -355,8 +358,11 @@ component NavItem inherits Rectangle {
 
 /// The left sidebar: brand, collapse control and the page list.
 export component Sidebar inherits Rectangle {
-    width: Nav.sidebar-collapsed ? 64px : 240px;
-    animate width { duration: 200ms; }
+    /// Icons only: as the user has it, or where the labels don't fit.
+    property <bool> collapsed: Nav.sidebar-collapsed || Device.compact;
+    width: (root.collapsed ? 64px : 240px) + Device.inset-left;
+    // (Not when the tablet turns: the whole window changes then.)
+    animate width { duration: Device.touch ? 0ms : 200ms; }
     background: Theme.surface-container-low;
     clip: true;
 
@@ -382,21 +388,24 @@ export component Sidebar inherits Rectangle {
     }
 
     VerticalLayout {
-        padding-top: WindowChrome.mac ? 48px : 24px;
-        padding-bottom: 24px;
+        padding-top: (WindowChrome.mac ? 48px : Device.touch ? 12px : 24px) + Device.inset-top;
+        padding-bottom: (Device.touch ? 12px : 24px) + Device.inset-bottom;
+        padding-left: Device.inset-left;
         spacing: 32px;
 
         // Brand + collapse control. Collapsed, the expander stands in for the logo.
         HorizontalLayout {
-            height: 32px;
-            padding-left: Nav.sidebar-collapsed ? 0px : 24px;
-            padding-right: Nav.sidebar-collapsed ? 0px : 16px;
+            height: Device.touch ? 44px : 32px;
+            padding-left: root.collapsed ? 0px : 24px;
+            padding-right: root.collapsed ? 0px : 16px;
             spacing: 12px;
-            alignment: Nav.sidebar-collapsed ? center : stretch;
+            alignment: root.collapsed ? center : stretch;
 
-            if !Nav.sidebar-collapsed: Rectangle {
+            // (Always collapsed there's nothing to expand: the logo stays.)
+            if !root.collapsed || Device.compact: Rectangle {
                 width: 32px;
                 height: 32px;
+                y: (parent.height - self.height) / 2;
                 border-radius: 8px;
                 clip: true;
                 // The plain tile: the app icon's white ring (for a dark
@@ -407,7 +416,7 @@ export component Sidebar inherits Rectangle {
                     height: 32px;
                 }
             }
-            if !Nav.sidebar-collapsed: Text {
+            if !root.collapsed: Text {
                 text: "Deskemy";
                 color: Theme.primary;
                 font-size: Theme.headline-md;
@@ -415,15 +424,15 @@ export component Sidebar inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
-            Rectangle {
-                width: 32px;
-                height: 32px;
+            if !Device.compact: Rectangle {
+                width: Device.touch ? 44px : 32px;
+                height: self.width;
                 border-radius: 6px;
                 background: toggle-touch.has-hover ? Theme.surface-container-highest : transparent;
                 accessible-role: button;
-                accessible-label: Nav.sidebar-collapsed ? "Expand sidebar" : "Collapse sidebar";
+                accessible-label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
                 Image {
-                    source: Nav.sidebar-collapsed ? @image-url("icons/panel-left-open.svg") : @image-url("icons/panel-left-close.svg");
+                    source: root.collapsed ? @image-url("icons/panel-left-open.svg") : @image-url("icons/panel-left-close.svg");
                     width: 18px;
                     height: 18px;
                     colorize: Theme.on-surface-variant;
@@ -435,34 +444,40 @@ export component Sidebar inherits Rectangle {
             }
         }
 
-        VerticalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            spacing: 4px;
-            alignment: start;
+        // (A phone on its side is too low for them all: they scroll.)
+        Flickable {
             vertical-stretch: 1;
+            min-height: 0px;
+            content-width: self.width;
+            content-height: max(self.height, list.preferred-height);
+            list := VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 4px;
+                alignment: start;
 
-            for item in root.items: NavItem {
-                label: item.label;
-                icon: item.icon;
-                collapsed: Nav.sidebar-collapsed;
-                // A course page counts as the library, a track as the tracks.
-                active: Nav.page == item.id || (item.id == "library" && Nav.page == "course")
-                    || (item.id == "tracks" && Nav.page == "track");
-                clicked => {
-                    Nav.page = item.id;
-                    Nav.crumbs = [item.label];
-                    Nav.crumb-targets = [""];
+                for item in root.items: NavItem {
+                    label: item.label;
+                    icon: item.icon;
+                    collapsed: root.collapsed;
+                    // A course page counts as the library, a track as the tracks.
+                    active: Nav.page == item.id || (item.id == "library" && Nav.page == "course")
+                        || (item.id == "tracks" && Nav.page == "track");
+                    clicked => {
+                        Nav.page = item.id;
+                        Nav.crumbs = [item.label];
+                        Nav.crumb-targets = [""];
+                    }
                 }
             }
         }
 
         // Add Folder, with the last failure above it (the preview shows its own).
         VerticalLayout {
-            padding-left: Nav.sidebar-collapsed ? 8px : 16px;
+            padding-left: root.collapsed ? 8px : 16px;
             padding-right: self.padding-left;
             spacing: 8px;
-            if Import.error != "" && !Import.open && !Import.batch-open && !Nav.sidebar-collapsed: Text {
+            if Import.error != "" && !Import.open && !Import.batch-open && !root.collapsed: Text {
                 text: Import.error;
                 color: Theme.error;
                 font-size: Theme.label-sm;
@@ -472,7 +487,7 @@ export component Sidebar inherits Rectangle {
                 max-width: root.width - 32px;
             }
             AddFolderButton {
-                collapsed: Nav.sidebar-collapsed;
+                collapsed: root.collapsed;
             }
         }
     }

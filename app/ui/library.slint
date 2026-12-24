@@ -2,6 +2,7 @@
 // Tauri app's routes/+page.svelte and CourseCard.svelte.
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 import { Plans, WelcomePlan } from "plan.slint";
 
 export struct CourseCard {
@@ -95,8 +96,8 @@ component Pill inherits Rectangle {
     in property <bool> selected;
     callback clicked;
 
-    height: 24px;
-    width: label.preferred-width + 20px;
+    height: Device.touch ? 36px : 24px;
+    width: label.preferred-width + (Device.touch ? 28px : 20px);
     border-radius: self.height / 2;
     background: root.selected ? Theme.primary-container : Theme.surface-container-high;
     accessible-role: button;
@@ -125,7 +126,7 @@ export component Select inherits Rectangle {
     in property <length> least-width: 120px;
     callback changed();
 
-    height: 32px;
+    height: Device.touch ? 44px : 32px;
     width: max(root.least-width, text.preferred-width + 40px);
     border-radius: 8px;
     border-width: 1px;
@@ -154,7 +155,9 @@ export component Select inherits Rectangle {
     }
 
     popup := PopupWindow {
-        x: 0;
+        // Wider than its button: to the left where the page is narrow, as
+        // the button may be at its right edge.
+        x: Device.compact ? root.width - self.width : 0px;
         y: root.height + 4px;
         width: max(root.width, 180px);
 
@@ -167,7 +170,7 @@ export component Select inherits Rectangle {
             VerticalLayout {
                 padding: 4px;
                 for option in root.options: Rectangle {
-                    height: 30px;
+                    height: Device.touch ? 44px : 30px;
                     border-radius: 6px;
                     background: option-touch.has-hover ? Theme.surface-container-highest : transparent;
                     Text {
@@ -318,7 +321,7 @@ component CourseCardView inherits Rectangle {
             }
 
             // Hover: play.
-            if touch.has-hover: Rectangle {
+            if touch.has-hover && !Device.touch: Rectangle {
                 background: #0000004d;
                 Image {
                     source: @image-url("icons/play.svg");
@@ -403,6 +406,29 @@ export component CourseGrid inherits Rectangle {
     }
 }
 
+/// The library's courses of one track, or all.
+component TrackSelect inherits Select {
+    options: Library.track-options;
+    label: Library.track-label;
+    value <=> Library.track;
+    least-width: 140px;
+    changed => { Library.apply(); }
+}
+
+component SortSelect inherits Select {
+    options: [
+        { value: "recent", label: "Recent" },
+        { value: "alpha", label: "Alphabetical" },
+        { value: "progress", label: "Progress" },
+        { value: "duration", label: "Longest" },
+    ];
+    value <=> Library.sort;
+    label: Library.sort == "alpha" ? "Alphabetical"
+        : Library.sort == "progress" ? "Progress"
+        : Library.sort == "duration" ? "Longest" : "Recent";
+    changed => { Library.apply(); }
+}
+
 export component LibraryPage inherits Flickable {
     content-y <=> Library.scroll-y;
     // Scrolls vertically only: the content is exactly as wide as the view.
@@ -410,7 +436,7 @@ export component LibraryPage inherits Flickable {
     content-height: page.preferred-height;
 
     // Up to 4 columns, like the Tauri grid's breakpoints (container width).
-    property <length> page-width: min(self.width, 1280px) - 48px;
+    property <length> page-width: min(self.width, 1280px) - Device.margins;
 
     page := VerticalLayout {
         width: root.width;
@@ -450,6 +476,7 @@ export component LibraryPage inherits Flickable {
             }
             Text {
                 text: Library.status-text != "" ? Library.status-text
+                    : Device.compact ? "Tap the folder button at the bottom left to add a course you've downloaded. Deskemy will auto-structure it into sections and lectures."
                     : "Use Add Folder in the sidebar to import a downloaded course. Deskemy will auto-structure it into sections and lectures.";
                 color: Theme.on-surface-variant;
                 font-size: Theme.body-sm;
@@ -568,7 +595,7 @@ export component LibraryPage inherits Flickable {
 
             HorizontalLayout {
                 spacing: 12px;
-                Text {
+                if !Device.small: Text {
                     text: "All Courses";
                     color: Theme.on-surface;
                     font-size: Theme.headline-sm;
@@ -578,8 +605,8 @@ export component LibraryPage inherits Flickable {
                 }
                 // Search courses.
                 Rectangle {
-                    width: 192px;
-                    height: 32px;
+                    width: Device.small ? root.page-width : 192px;
+                    height: Device.touch ? 44px : 32px;
                     border-radius: 8px;
                     border-width: 1px;
                     border-color: query.has-focus ? Theme.accent-blue : Theme.outline-variant;
@@ -611,25 +638,17 @@ export component LibraryPage inherits Flickable {
                         colorize: Theme.on-surface-variant;
                     }
                 }
-                if Library.track-options.length > 1: Select {
-                    options: Library.track-options;
-                    label: Library.track-label;
-                    value <=> Library.track;
-                    least-width: 140px;
-                    changed => { Library.apply(); }
+                if Library.track-options.length > 1 && !Device.small: TrackSelect { }
+                if !Device.small: SortSelect { }
+            }
+            // A phone's own row for them.
+            if Device.small: HorizontalLayout {
+                spacing: 12px;
+                if Library.track-options.length > 1: TrackSelect {
+                    horizontal-stretch: 1;
                 }
-                Select {
-                    options: [
-                        { value: "recent", label: "Recent" },
-                        { value: "alpha", label: "Alphabetical" },
-                        { value: "progress", label: "Progress" },
-                        { value: "duration", label: "Longest" },
-                    ];
-                    value <=> Library.sort;
-                    label: Library.sort == "alpha" ? "Alphabetical"
-                        : Library.sort == "progress" ? "Progress"
-                        : Library.sort == "duration" ? "Longest" : "Recent";
-                    changed => { Library.apply(); }
+                SortSelect {
+                    horizontal-stretch: 1;
                 }
             }
             Rectangle {
@@ -657,7 +676,7 @@ export component LibraryPage inherits Flickable {
                 }
                 // A setting more than a filter (it's kept): apart from them.
                 // Under "Finished" it would leave nothing, so it isn't offered.
-                if Library.status != "finished": Rectangle {
+                if Library.status != "finished" && !Device.compact: Rectangle {
                     width: 1px;
                     height: 24px;
                     background: Theme.outline-variant;

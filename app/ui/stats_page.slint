@@ -2,6 +2,7 @@
 // heatmap and this week's chart — as the Tauri app's routes/stats.
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 import { Library } from "library.slint";
 
 export struct WeekBar {
@@ -223,7 +224,9 @@ component Heatmap inherits Rectangle {
     property <int> hover-week: floor(hover.mouse-x / root.pitch);
     property <int> hover-day: floor(hover.mouse-y / root.pitch);
     property <int> index: root.hover-week * 7 + root.hover-day;
-    property <bool> on-cell: hover.has-hover && root.hover-week >= 0 && root.hover-day >= 0 && root.hover-day < 7
+    // (On touch, the day last tapped.)
+    property <bool> tapped;
+    property <bool> on-cell: (hover.has-hover || root.tapped) && root.hover-week >= 0 && root.hover-day >= 0 && root.hover-day < 7
         && hover.mouse-x - root.hover-week * root.pitch < root.cell
         && hover.mouse-y - root.hover-day * root.pitch < root.cell
         && root.index < root.cells.length;
@@ -241,7 +244,9 @@ component Heatmap inherits Rectangle {
         border-color: Theme.on-surface-variant;
     }
 
-    hover := TouchArea { }
+    hover := TouchArea {
+        clicked => { root.tapped = Device.touch; }
+    }
 
     // Above the day; below it for the top two rows, so it stays on the card.
     if root.hovered >= 0: Tip {
@@ -255,12 +260,13 @@ component Heatmap inherits Rectangle {
 export component StatsPage inherits Flickable {
     content-width: self.width;
     content-height: page.preferred-height;
-    property <length> page-width: min(self.width - 48px, 896px);
+    property <length> page-width: min(self.width - Device.margins, 896px);
     property <length> gap: 16px;
     // Three cards to a row in the top sections.
-    property <length> third: (root.page-width - 2 * root.gap) / 3;
+    property <length> third: Device.small ? root.page-width : (root.page-width - 2 * root.gap) / 3;
     // Two tiles to each half of the bottom row.
-    property <length> tile: ((root.page-width - 32px) / 2 - root.gap) / 2;
+    property <length> half: Device.small ? root.page-width : (root.page-width - 32px) / 2;
+    property <length> tile: (root.half - root.gap) / 2;
 
     page := VerticalLayout {
         width: root.width;
@@ -302,14 +308,16 @@ export component StatsPage inherits Flickable {
         if LearningStats.error == "": VerticalLayout {
             spacing: 12px;
             Heading { text: "TODAY"; }
-            HorizontalLayout {
+            // Side by side; on a phone, below each other.
+            FlexboxLayout {
+                flex-wrap: Device.small ? wrap : no-wrap;
                 spacing: root.gap;
-                height: 112px;
                 Card {
                     width: root.third;
+                    height: 112px;
                     HorizontalLayout {
-                        padding: 16px;
-                        spacing: 16px;
+                        padding: Device.compact ? 10px : 16px;
+                        spacing: Device.compact ? 10px : 16px;
                         Rectangle {
                             width: 80px;
                             height: 80px;
@@ -352,7 +360,7 @@ export component StatsPage inherits Flickable {
                             Text {
                                 text: LearningStats.goal-text;
                                 color: Theme.on-surface;
-                                font-size: Theme.headline-md;
+                                font-size: Device.compact ? Theme.body-md : Theme.headline-md;
                                 font-weight: 600;
                             }
                         }
@@ -360,6 +368,7 @@ export component StatsPage inherits Flickable {
                 }
                 Figure {
                     width: root.third;
+                    height: 112px;
                     icon: @image-url("icons/flame.svg");
                     label: "Current streak";
                     value: LearningStats.streak;
@@ -368,6 +377,7 @@ export component StatsPage inherits Flickable {
                 }
                 Card {
                     width: root.third;
+                    height: 112px;
                     VerticalLayout {
                         padding: 16px;
                         spacing: 4px;
@@ -377,7 +387,7 @@ export component StatsPage inherits Flickable {
                             font-size: Theme.label-sm;
                         }
                         if LearningStats.focus-id == "": Text {
-                            text: "Start a course to see it here.";
+                            text: Device.compact ? "No course yet" : "Start a course to see it here.";
                             color: Theme.on-surface-variant;
                             font-size: Theme.body-sm;
                             vertical-alignment: center;
@@ -434,7 +444,8 @@ export component StatsPage inherits Flickable {
         if LearningStats.error == "": VerticalLayout {
             spacing: 12px;
             Heading { text: "LEARNING OVERVIEW"; }
-            HorizontalLayout {
+            FlexboxLayout {
+                flex-wrap: Device.small ? wrap : no-wrap;
                 spacing: root.gap;
                 Figure {
                     width: root.third;
@@ -604,7 +615,7 @@ export component StatsPage inherits Flickable {
                                         changed has-hover => {
                                             if self.has-hover {
                                                 chart.hovered = i;
-                                            } else if chart.hovered == i {
+                                            } else if chart.hovered == i && !Device.touch {
                                                 chart.hovered = -1;
                                             }
                                         }
@@ -627,10 +638,11 @@ export component StatsPage inherits Flickable {
         }
 
         // Library and personal records, side by side.
-        if LearningStats.error == "": HorizontalLayout {
+        if LearningStats.error == "": FlexboxLayout {
+            flex-wrap: Device.small ? wrap : no-wrap;
             spacing: 32px;
             VerticalLayout {
-                width: (root.page-width - 32px) / 2;
+                width: root.half;
                 spacing: 12px;
                 Heading { text: "LIBRARY"; }
                 HorizontalLayout {
@@ -650,7 +662,7 @@ export component StatsPage inherits Flickable {
                 }
             }
             VerticalLayout {
-                width: (root.page-width - 32px) / 2;
+                width: root.half;
                 spacing: 12px;
                 Heading { text: "PERSONAL RECORDS"; }
                 HorizontalLayout {
@@ -667,7 +679,7 @@ export component StatsPage inherits Flickable {
                         icon: @image-url("icons/trending-up.svg");
                         has-icon: true;
                         value: "+" + LearningStats.lectures-last-7;
-                        label: "Lectures (last 7 days)";
+                        label: Device.compact ? "Lectures (7 days)" : "Lectures (last 7 days)";
                     }
                 }
             }

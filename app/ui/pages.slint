@@ -2,6 +2,7 @@
 // app's routes/favorites, routes/history and routes/bookmarks.
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 import { CourseCard, CourseGrid, Library } from "library.slint";
 
 export struct HistoryRow {
@@ -97,7 +98,7 @@ component Divider inherits Rectangle {
 export component FavoritesPage inherits Flickable {
     content-width: self.width;
     content-height: page.preferred-height;
-    property <length> page-width: min(self.width, 1280px) - 48px;
+    property <length> page-width: min(self.width, 1280px) - Device.margins;
 
     page := VerticalLayout {
         width: root.width;
@@ -125,7 +126,7 @@ export component FavoritesPage inherits Flickable {
 export component HistoryPage inherits Flickable {
     content-width: self.width;
     content-height: page.preferred-height;
-    property <length> page-width: min(self.width - 48px, 1024px);
+    property <length> page-width: min(self.width - Device.margins, 1024px);
 
     page := VerticalLayout {
         width: root.width;
@@ -265,7 +266,7 @@ export component HistoryPage inherits Flickable {
 export component BookmarksPage inherits Flickable {
     content-width: self.width;
     content-height: page.preferred-height;
-    property <length> page-width: min(self.width - 48px, 1024px);
+    property <length> page-width: min(self.width - Device.margins, 1024px);
 
     page := VerticalLayout {
         width: root.width;
@@ -365,6 +366,10 @@ export component BookmarksPage inherits Flickable {
                                         colorize: delete-touch.has-hover ? Theme.error : Theme.on-surface-variant;
                                     }
                                     delete-touch := TouchArea {
+                                        x: Device.touch ? -6px : 0px;
+                                        y: self.x;
+                                        width: parent.width - 2 * self.x;
+                                        height: parent.height - 2 * self.y;
                                         mouse-cursor: pointer;
                                         clicked => { Lists.delete-bookmark(mark.id); }
                                     }

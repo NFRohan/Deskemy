@@ -23,23 +23,11 @@ deskemy-core = { path = "../crates/deskemy-core" }
 # Covers and headers shrunk to the size they're shown at (Slint's own copy).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 
-# raw-window-handle-06: native dialogs open modal over the window.
-# renderer-skia-opengl: Skia draws text hinted and properly antialiased
-# (FemtoVG's is visibly rougher); FemtoVG stays available as a fallback.
-# unstable-winit-030: hide the pointer with the player's controls (Slint only
-# applies `mouse-cursor` on a mouse event, and they hide while it's still).
-slint = { version = "1.18", features = ["raw-window-handle-06", "renderer-skia-opengl", "unstable-winit-030"] }
 # The window's X11 / Wayland display, for mpv's hardware decoding on Linux
 raw-window-handle = "0.6"
 # OpenGL calls for the texture mpv renders video into
 glow = "0.18"
 
-# Native file / folder dialogs
-rfd = "0.17"
-# Pasting a course cover from the clipboard
-arboard = "3.6"
-# Opening resources with the system's default app
-open = "5.4"
 # Wall clock and "Ends at" in the player
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Offscreen --snapshot mode (PNG encoding)
@@ -48,11 +36,39 @@ png = "0.18"
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-cargo-packager-updater = "0.2"
 # Verifying a signed installer locally (deskemy --verify-update)
 minisign-verify = "0.2"
 base64 = "0.22"
 pdfium-render = { version = "0.9.4", default-features = false, features = ["pdfium_7881"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# raw-window-handle-06: native dialogs open modal over the window.
+# renderer-skia-opengl: Skia draws text hinted and properly antialiased
+# (FemtoVG's is visibly rougher); FemtoVG stays available as a fallback.
+# unstable-winit-030: hide the pointer with the player's controls (Slint only
+# applies `mouse-cursor` on a mouse event, and they hide while it's still).
+slint = { version = "1.18", features = ["raw-window-handle-06", "renderer-skia-opengl", "unstable-winit-030"] }
+# Native file / folder dialogs
+rfd = "0.17"
+# Pasting a course cover from the clipboard
+arboard = "3.6"
+# Opening resources with the system's default app
+open = "5.4"
+cargo-packager-updater = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# No winit and one renderer: Skia over OpenGL ES, which mpv draws with too.
+# software: the offscreen snapshots' renderer, which the shared code names.
+slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "renderer-skia-opengl", "renderer-software", "backend-android-activity-06"] }
+# Our copy (patches/), for its back handler.
+i-slint-backend-android-activity = "=1.18.1"
+# Calling DeskemyActivity, and hearing from it. As Slint's backend has it.
+jni = "0.22"
+# FFmpeg's hook for the Java VM, in the libavcodec shipped with the app.
+libloading = "0.8"
+# The update manifest
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The desktop's idle inhibitor (keep-awake during playback), over D-Bus.
@@ -89,6 +105,18 @@ windows-sys = { version = "0.61", features = [
 # patches/i-slint-renderer-skia/README.md. Must match the slint version.
 [patch.crates-io]
 i-slint-renderer-skia = { path = "patches/i-slint-renderer-skia" }
+# Android only: see patches/i-slint-backend-android-activity/README.md.
+i-slint-backend-android-activity = { path = "patches/i-slint-backend-android-activity" }
+
+# scripts/build-apk.sh --dev: quick to build, quick enough to use.
+[profile.android-dev]
+inherits = "dev"
+opt-level = 1
+debug = false
+incremental = true
+
+[profile.android-dev.package."*"]
+opt-level = 3
 
 [build-dependencies]
 slint-build = "1.18"

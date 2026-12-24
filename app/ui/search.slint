@@ -2,6 +2,7 @@
 // Tauri app's routes/search.
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 
 export struct SearchRow {
     /// course / section / lecture / attachment.
@@ -77,7 +78,7 @@ component GroupHeading inherits HorizontalLayout {
 export component SearchPage inherits Flickable {
     content-width: self.width;
     content-height: page.preferred-height;
-    property <length> page-width: min(self.width - 48px, 768px);
+    property <length> page-width: min(self.width - Device.margins, 768px);
     /// Rows a group shows before "Show all".
     property <int> shown: 6;
 
@@ -234,6 +235,10 @@ export component SearchPage inherits Flickable {
                     accessible-role: button;
                     accessible-label: self.text;
                     more-touch := TouchArea {
+                        x: Device.touch ? -12px : 0px;
+                        y: self.x;
+                        width: parent.width - 2 * self.x;
+                        height: parent.height - 2 * self.y;
                         mouse-cursor: pointer;
                         clicked => { Search.show-all(group.kind); }
                     }

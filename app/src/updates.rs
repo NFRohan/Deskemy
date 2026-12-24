@@ -15,6 +15,7 @@
 //! as the Tauri updater does), the NSIS one with the setup: each replaces its
 //! own kind in place, where the other would install a second copy beside it.
 
+use crate::signature::{verify, PUBKEY};
 use crate::{AppWindow, Updates};
 use cargo_packager_updater::{semver::Version, Config, Update, UpdateFormat, UpdaterBuilder, WindowsConfig};
 use slint::ComponentHandle;
@@ -24,8 +25,6 @@ use std::sync::{Arc, Mutex};
 
 /// The release asset both the Tauri app and this one read.
 pub const ENDPOINT: &str = "https://github.com/NFRohan/Deskemy/releases/latest/download/latest.json";
-/// The minisign public key releases are signed with (the Tauri app's).
-pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1NEM0QUJGNTNGQjdENTMKUldSVGZmdFR2MHBNTmZ4aUZYOFNxOXZKT0pTS0ZUbTdmUElvZkNGOFZuNzI1SFRjYTBWTzFqTnYK";
 pub const RELEASES_URL: &str = "https://github.com/NFRohan/Deskemy/releases/latest";
 /// NSIS: passive install (a progress bar, no questions), then relaunch.
 #[cfg(windows)]
@@ -280,19 +279,6 @@ fn writable(dir: &Path) -> bool {
     let made = std::fs::File::create(&probe).is_ok();
     let _ = std::fs::remove_file(&probe);
     made
-}
-
-/// Verify `data` against a signature in the updater's form (base64-wrapped
-/// minisign), with a public key in the same form.
-pub fn verify(data: &[u8], signature: &str, pubkey: &str) -> Result<(), String> {
-    use base64::Engine;
-    let text = |b64: &str| -> Result<String, String> {
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| e.to_string())?;
-        String::from_utf8(bytes).map_err(|e| e.to_string())
-    };
-    let key = minisign_verify::PublicKey::decode(&text(pubkey)?).map_err(|e| format!("public key: {e}"))?;
-    let sig = minisign_verify::Signature::decode(&text(signature)?).map_err(|e| format!("signature: {e}"))?;
-    key.verify(data, &sig, true).map_err(|e| e.to_string())
 }
 
 /// `deskemy --verify-update <installer> <installer.sig>`: check a signed

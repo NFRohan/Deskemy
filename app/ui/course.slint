@@ -2,6 +2,7 @@
 // routes/course/[id]/+page.svelte.
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 import { ResourceGroup, ResourceItem } from "player.slint";
 
 export struct CurriculumLecture {
@@ -139,8 +140,8 @@ export component IconAction inherits Rectangle {
     out property <bool> hovered: touch.has-hover;
     callback clicked;
 
-    width: 36px;
-    height: 36px;
+    width: Device.touch ? 44px : 36px;
+    height: self.width;
     border-radius: 6px;
     background: touch.has-hover ? Theme.surface-container-highest : transparent;
     accessible-role: button;
@@ -215,11 +216,11 @@ component HomepageLink inherits Rectangle {
             }
         }
         Rectangle {
-            width: 16px;
-            height: 16px;
-            y: 2px;
-            border-radius: 8px;
-            opacity: hover.has-hover || remove-touch.has-hover || open-touch.has-hover ? 1 : 0;
+            width: Device.touch ? 36px : 16px;
+            height: self.width;
+            y: (20px - self.height) / 2;
+            border-radius: self.width / 2;
+            opacity: Device.touch || hover.has-hover || remove-touch.has-hover || open-touch.has-hover ? 1 : 0;
             background: remove-touch.has-hover ? Theme.surface-container-highest : transparent;
             accessible-role: button;
             accessible-label: "Remove the course website";
@@ -244,7 +245,7 @@ component SuggestedTag inherits Rectangle {
     in property <string> text;
     callback clicked;
 
-    height: 22px;
+    height: Device.touch ? 32px : 22px;
     width: label.preferred-width + 20px;
     border-radius: 11px;
     border-width: 1px;
@@ -270,7 +271,7 @@ component TagChip inherits Rectangle {
     in property <string> text;
     callback remove;
 
-    height: 22px;
+    height: Device.touch ? 32px : 22px;
     width: row.preferred-width;
     border-radius: 11px;
     background: Theme.surface-container-high;
@@ -288,7 +289,7 @@ component TagChip inherits Rectangle {
         Rectangle {
             width: 16px;
             height: 16px;
-            y: 3px;
+            y: (parent.height - self.height) / 2;
             border-radius: 8px;
             background: x-touch.has-hover ? Theme.surface-container-highest : transparent;
             accessible-role: button;
@@ -300,6 +301,10 @@ component TagChip inherits Rectangle {
                 colorize: x-touch.has-hover ? Theme.error : Theme.on-surface-variant;
             }
             x-touch := TouchArea {
+                x: Device.touch ? -14px : 0px;
+                y: self.x;
+                width: parent.width - 2 * self.x;
+                height: parent.height - 2 * self.y;
                 mouse-cursor: pointer;
                 clicked => { root.remove(); }
             }
@@ -328,6 +333,10 @@ component DoneTick inherits Rectangle {
         colorize: #ffffff;
     }
     touch := TouchArea {
+        x: Device.touch ? -12px : 0px;
+        y: self.x;
+        width: parent.width - 2 * self.x;
+        height: parent.height - 2 * self.y;
         mouse-cursor: pointer;
         clicked => { root.toggled(); }
     }
@@ -439,8 +448,8 @@ component ResourceIcon inherits Image {
     colorize: Theme.on-surface-variant;
 }
 
-/// Pair a resource with a lecture: shown while its row is hovered (and
-/// always to a screen reader).
+/// Pair a resource with a lecture: shown while its row is hovered (always
+/// on touch, and to a screen reader).
 component PairButton inherits Rectangle {
     in property <ResourceItem> item;
     in property <bool> row-hover;
@@ -449,7 +458,7 @@ component PairButton inherits Rectangle {
     height: 26px;
     border-radius: 6px;
     background: touch.has-hover ? Theme.surface-container-highest : transparent;
-    opacity: root.row-hover || touch.has-hover ? 1 : 0;
+    opacity: Device.touch || root.row-hover || touch.has-hover ? 1 : 0;
     accessible-role: button;
     accessible-label: "Pair “" + root.item.name + "” with a lecture";
     accessible-action-default => { Course.pair-open(root.item.id); }
@@ -460,6 +469,10 @@ component PairButton inherits Rectangle {
         colorize: touch.has-hover ? Theme.on-surface : Theme.on-surface-variant;
     }
     touch := TouchArea {
+        x: Device.touch ? -8px : 0px;
+        y: self.x;
+        width: parent.width - 2 * self.x;
+        height: parent.height - 2 * self.y;
         mouse-cursor: pointer;
         clicked => { Course.pair-open(root.item.id); }
     }
@@ -585,7 +598,7 @@ export component MenuItem inherits Rectangle {
     in property <string> text;
     in property <bool> danger;
     callback clicked;
-    height: 34px;
+    height: Device.touch ? 44px : 34px;
     border-radius: 6px;
     background: touch.has-hover ? Theme.surface-container-highest : transparent;
     accessible-role: button;
@@ -618,7 +631,7 @@ export component MenuItem inherits Rectangle {
 /// The course's less used actions, behind ⋮.
 component MoreMenu inherits Rectangle {
     width: 36px;
-    height: 36px;
+    height: Device.touch ? 44px : 36px;
     border-radius: 6px;
     background: touch.has-hover ? Theme.surface-container-highest : transparent;
     accessible-role: button;
@@ -631,6 +644,10 @@ component MoreMenu inherits Rectangle {
         colorize: Theme.on-surface-variant;
     }
     touch := TouchArea {
+        x: Device.touch ? -4px : 0px;
+        y: self.x;
+        width: parent.width - 2 * self.x;
+        height: parent.height - 2 * self.y;
         mouse-cursor: pointer;
         clicked => { popup.show(); }
     }
@@ -669,7 +686,6 @@ component MoreMenu inherits Rectangle {
 
 /// The page's main action: Resume / Start, with the lecture it opens under it.
 component ResumeButton inherits VerticalLayout {
-    width: 220px;
     spacing: 6px;
     alignment: center;
     Rectangle {
@@ -714,6 +730,25 @@ component ResumeButton inherits VerticalLayout {
     }
 }
 
+/// What to do with the course: its folder, favourite, more.
+component HeaderActions inherits HorizontalLayout {
+    spacing: 2px;
+    // Not for a course whose folder is gone (it offers
+    // to locate it instead).
+    if !Course.missing: IconAction {
+        label: "Open the course's folder";
+        icon: @image-url("icons/folder-open.svg");
+        clicked => { Course.open-folder(); }
+    }
+    IconAction {
+        label: Course.favorite ? "Unfavorite" : "Favorite";
+        icon: Course.favorite ? @image-url("icons/star-filled.svg") : @image-url("icons/star.svg");
+        tint: Course.favorite ? Theme.primary : Theme.on-surface-variant;
+        clicked => { Course.toggle-favorite(); }
+    }
+    MoreMenu { }
+}
+
 component SectionHeading inherits HorizontalLayout {
     in property <image> icon;
     in property <string> text;
@@ -742,7 +777,7 @@ export component CoursePage inherits Flickable {
     // the page, as in Slint's own ScrollView.
     mouse-drag-pan-enabled: false;
 
-    property <length> page-width: min(self.width - 48px, 1024px);
+    property <length> page-width: min(self.width - Device.margins, 1024px);
     // Counts clicks on the page's empty space: a text field leaves focus
     // when it changes.
     property <int> clicked-away;
@@ -869,7 +904,7 @@ export component CoursePage inherits Flickable {
             background: Theme.surface-container-low;
 
             header := VerticalLayout {
-                padding: 20px;
+                padding: Device.small ? 14px : 20px;
                 spacing: 18px;
 
                 HorizontalLayout {
@@ -877,7 +912,7 @@ export component CoursePage inherits Flickable {
 
                     Rectangle {
                         // Smaller in a narrow window, to leave the title room.
-                        width: root.page-width < 720px ? 160px : 224px;
+                        width: Device.small ? 112px : root.page-width < 720px ? 160px : 224px;
                         height: self.width * 9 / 16;
                         border-radius: 8px;
                         border-width: 1px;
@@ -913,7 +948,7 @@ export component CoursePage inherits Flickable {
                             }
                         }
                         // Hover reveals the edit affordance.
-                        if cover-touch.has-hover: Rectangle {
+                        if cover-touch.has-hover && !Device.touch: Rectangle {
                             background: #00000073;
                             HorizontalLayout {
                                 alignment: center;
@@ -932,6 +967,21 @@ export component CoursePage inherits Flickable {
                                     font-weight: 600;
                                     vertical-alignment: center;
                                 }
+                            }
+                        }
+                        // Nothing hovers on touch: a badge says it.
+                        if Device.touch: Rectangle {
+                            x: parent.width - self.width - 8px;
+                            y: 8px;
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: #000000a6;
+                            Image {
+                                source: @image-url("icons/pencil.svg");
+                                width: 15px;
+                                height: 15px;
+                                colorize: #e2e2e8;
                             }
                         }
                         cover-touch := TouchArea {
@@ -976,7 +1026,7 @@ export component CoursePage inherits Flickable {
                             }
                             Rectangle {
                                 width: 96px;
-                                height: 22px;
+                                height: Device.touch ? 32px : 22px;
                                 new-tag := TextInput {
                                     width: parent.width;
                                     height: parent.height;
@@ -1038,8 +1088,8 @@ export component CoursePage inherits Flickable {
                         HorizontalLayout {
                             alignment: start;
                             if Course.homepage == "": Rectangle {
-                                width: 200px;
-                                height: 22px;
+                                width: Device.small ? 130px : 200px;
+                                height: Device.touch ? 32px : 22px;
                                 homepage-input := TextInput {
                                     width: parent.width;
                                     height: parent.height;
@@ -1088,25 +1138,9 @@ export component CoursePage inherits Flickable {
 
                     }
 
-                    VerticalLayout {
+                    if !Device.small: VerticalLayout {
                         alignment: start;
-                        HorizontalLayout {
-                            spacing: 2px;
-                            // Not for a course whose folder is gone (it offers
-                            // to locate it instead).
-                            if !Course.missing: IconAction {
-                                label: "Open the course's folder";
-                                icon: @image-url("icons/folder-open.svg");
-                                clicked => { Course.open-folder(); }
-                            }
-                            IconAction {
-                                label: Course.favorite ? "Unfavorite" : "Favorite";
-                                icon: Course.favorite ? @image-url("icons/star-filled.svg") : @image-url("icons/star.svg");
-                                tint: Course.favorite ? Theme.primary : Theme.on-surface-variant;
-                                clicked => { Course.toggle-favorite(); }
-                            }
-                            MoreMenu { }
-                        }
+                        HeaderActions { }
                     }
                 }
 
@@ -1159,7 +1193,20 @@ export component CoursePage inherits Flickable {
                             }
                         }
                     }
-                    if Course.next != "": ResumeButton { }
+                    if Course.next != "" && !Device.small: ResumeButton {
+                        width: 220px;
+                    }
+                }
+                if Device.small: HorizontalLayout {
+                    spacing: 8px;
+                    if Course.next != "": ResumeButton {
+                        horizontal-stretch: 1;
+                    }
+                    if Course.next == "": Rectangle { }
+                    VerticalLayout {
+                        alignment: start;
+                        HeaderActions { }
+                    }
                 }
             }
         }
@@ -1360,7 +1407,7 @@ export component CoursePage inherits Flickable {
 /// A row of the pairing dialog: a section heading, or a lecture to click.
 component PairRowView inherits Rectangle {
     in property <PairRow> entry;
-    height: root.entry.heading ? 30px : 36px;
+    height: root.entry.heading ? 30px : Device.touch ? 44px : 36px;
     border-radius: 6px;
     background: !root.entry.heading && touch.has-hover ? Theme.surface-container-high : transparent;
     accessible-role: button;
@@ -1456,7 +1503,7 @@ export component DialogButton inherits Rectangle {
     in property <bool> active: true;
     callback clicked;
 
-    height: 36px;
+    height: Device.touch ? 44px : 36px;
     width: row.preferred-width;
     border-radius: 4px;
     border-width: root.kind == "danger" ? 1px : 0px;
@@ -1576,6 +1623,10 @@ export component CourseDialogs inherits Rectangle {
                                 colorize: Theme.on-surface-variant;
                             }
                             close-touch := TouchArea {
+                                x: Device.touch ? -6px : 0px;
+                                y: self.x;
+                                width: parent.width - 2 * self.x;
+                                height: parent.height - 2 * self.y;
                                 mouse-cursor: pointer;
                                 clicked => { Course.dialog = ""; }
                             }
@@ -1625,6 +1676,12 @@ export component CourseDialogs inherits Rectangle {
                             has-icon: true;
                             clicked => { Course.pick-cover(); }
                         }
+                        if Device.touch: DialogButton {
+                            text: "Paste";
+                            icon: @image-url("icons/image-plus.svg");
+                            has-icon: true;
+                            clicked => { Course.paste-cover(); }
+                        }
                         if Course.has-thumbnail: DialogButton {
                             text: "Remove";
                             icon: @image-url("icons/x.svg");
@@ -1633,7 +1690,8 @@ export component CourseDialogs inherits Rectangle {
                         }
                     }
                     Text {
-                        text: "Tip: copy any image and press Ctrl+V to paste it here.";
+                        text: Device.touch ? "Tip: copy an image in another app, then paste it here."
+                            : "Tip: copy any image and press Ctrl+V to paste it here.";
                         color: Theme.on-surface-variant;
                         font-size: Theme.label-sm;
                     }
@@ -1681,6 +1739,10 @@ export component CourseDialogs inherits Rectangle {
                                 colorize: Theme.on-surface-variant;
                             }
                             pair-close := TouchArea {
+                                x: Device.touch ? -6px : 0px;
+                                y: self.x;
+                                width: parent.width - 2 * self.x;
+                                height: parent.height - 2 * self.y;
                                 mouse-cursor: pointer;
                                 clicked => { Course.dialog = ""; }
                             }

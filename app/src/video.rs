@@ -23,6 +23,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+/// How mpv decodes: on the GPU where it's sound. Android's decoder isn't on
+/// mpv's own safe list.
+const HWDEC: &str = if cfg!(target_os = "android") { "mediacodec,mediacodec-copy" } else { "auto-safe" };
+
 /// Work to run once mpv can draw (vo=libmpv has no output before that).
 pub type OnReady = Box<dyn FnOnce(&Session)>;
 
@@ -46,12 +50,18 @@ impl Player {
     ) -> Result<Self, String> {
         let mpv = Arc::new(Mpv::new().map_err(|e| e.to_string())?);
         // GPU decode by default; DESKEMY_HWDEC overrides (e.g. `no` to compare).
-        let hwdec = std::env::var("DESKEMY_HWDEC").unwrap_or_else(|_| "auto-safe".into());
+        let hwdec = std::env::var("DESKEMY_HWDEC").unwrap_or_else(|_| HWDEC.into());
         // keep-open: at the end of a file, pause on its last frame rather
         // than unload it. A lecture that stops there (autoplay off, its
         // resources offered) keeps its picture, times and tracks, and
         // `eof-reached` says it's there (`Session::track_end`): without it, no
         // lecture would ever end, so it's required.
+        #[cfg(target_os = "android")]
+        for (name, value) in crate::platform::mpv_options() {
+            if let Err(e) = mpv.set_option(name, &value) {
+                tracing::warn!(error = %e, "mpv option {name}={value} not supported");
+            }
+        }
         for (name, value) in [("vo", "libmpv"), ("hwdec", hwdec.as_str()), ("keep-open", "yes")] {
             mpv.set_option(name, value)
                 .map_err(|e| format!("mpv option {name}={value}: {e}"))?;
@@ -220,6 +230,9 @@ impl Surface {
         if let Some(ready) = self.on_ready.take() {
             ready(&self.session);
         }
+        if cfg!(target_os = "android") {
+            self.picture_back();
+        }
     }
 
     fn draw(&mut self) {
@@ -290,6 +303,27 @@ impl Surface {
                 }
             }
             self.rendered = true;
+        }
+    }
+
+    /// With a render context again (Android takes the window away as the app
+    /// leaves the screen): mpv turned the video off without one, and only
+    /// turns it on again when told which track.
+    fn picture_back(&self) {
+        let off = self.mpv.get_property_string("vid").as_deref() == Some("no");
+        if !off || !self.session.is_loaded() {
+            return;
+        }
+        let count = self.mpv.get_f64("track-list/count").unwrap_or(0.0) as i64;
+        let video = (0..count).find_map(|i| {
+            let get = |what: &str| self.mpv.get_property_string(&format!("track-list/{i}/{what}"));
+            let cover = get("albumart").as_deref() == Some("yes");
+            (get("type").as_deref() == Some("video") && !cover).then(|| get("id")).flatten()
+        });
+        if let Some(id) = video {
+            if let Err(e) = self.mpv.set_property("vid", &id) {
+                tracing::warn!(error = %e, "video track after coming back");
+            }
         }
     }
 
@@ -664,12 +698,14 @@ fn wire_controls(ui: &AppWindow, session: &Arc<Session>, mpv: &Arc<Mpv>, seeks: 
     playback.on_toggle_fullscreen(move || {
         if let Some(ui) = weak.upgrade() {
             let full = !ui.window().is_fullscreen();
-            ui.window().set_fullscreen(full);
+            crate::platform::set_fullscreen(&ui, full);
             ui.global::<Playback>().set_fullscreen(full);
         }
     });
 
     let weak = ui.as_weak();
+    let m = mpv.clone();
+    playback.on_raise_subtitles(move |by| run(&m, &["set", "sub-pos", &(100 - by.clamp(0, 50)).to_string()]));
     playback.on_cursor_hidden(move |hidden| {
         if let Some(ui) = weak.upgrade() {
             crate::platform::set_cursor_visible(&ui, !hidden);
@@ -691,7 +727,7 @@ fn wire_controls(ui: &AppWindow, session: &Arc<Session>, mpv: &Arc<Mpv>, seeks: 
             }
             // The pages always show the pointer, however the player left it.
             crate::platform::set_cursor_visible(&ui, true);
-            ui.window().set_fullscreen(false);
+            crate::platform::set_fullscreen(&ui, false);
             ui.global::<Playback>().set_fullscreen(false);
             // Nothing left open for the next lecture played.
             ui.global::<Playback>().set_open_menu("".into());
@@ -1119,8 +1155,15 @@ impl Menus {
     }
 }
 
+/// Android's decoder needs none.
+#[cfg(target_os = "android")]
+fn native_display(_: &AppWindow) -> NativeDisplay {
+    NativeDisplay::None
+}
+
 /// The window's X11 / Wayland display, which mpv's hardware-decoding interop
 /// needs on Linux. Other platforms (and XCB-only windows) have none to give.
+#[cfg(not(target_os = "android"))]
 fn native_display(ui: &AppWindow) -> NativeDisplay {
     use slint::ComponentHandle;
     use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};

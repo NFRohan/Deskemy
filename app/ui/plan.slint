@@ -2,6 +2,7 @@
 // today: the card on the track's page, and the library's Today.
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 // Not course.slint: the library imports this, and the player imports the
 // library, which course.slint imports in turn.
 
@@ -118,7 +119,7 @@ component PlanButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
     callback clicked;
-    height: 36px;
+    height: Device.touch ? 44px : 36px;
     width: label.preferred-width + 32px;
     border-radius: 4px;
     background: root.primary ? (touch.has-hover ? Theme.inverse-primary : Theme.primary-container)
@@ -208,6 +209,10 @@ export component StudyPlanCard inherits Rectangle {
                 font-weight: 600;
                 vertical-alignment: center;
                 change-touch := TouchArea {
+                    x: Device.touch ? -12px : 0px;
+                    y: self.x;
+                    width: parent.width - 2 * self.x;
+                    height: parent.height - 2 * self.y;
                     mouse-cursor: pointer;
                     clicked => { root.edit(); }
                 }
@@ -470,7 +475,7 @@ component TrackChip inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     callback clicked;
-    height: 22px;
+    height: Device.touch ? 32px : 22px;
     width: min(chip-text.preferred-width, 160px) + 18px;
     border-radius: 11px;
     background: root.selected ? Theme.primary-container.transparentize(0.75)
@@ -641,6 +646,10 @@ export component WelcomePlan inherits VerticalLayout {
             font-weight: 600;
             vertical-alignment: bottom;
             edit-touch := TouchArea {
+                x: Device.touch ? -12px : 0px;
+                y: self.x;
+                width: parent.width - 2 * self.x;
+                height: parent.height - 2 * self.y;
                 mouse-cursor: pointer;
                 clicked => { Plans.edit-plan(root.day.track-id); }
             }

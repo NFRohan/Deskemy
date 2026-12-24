@@ -13,6 +13,7 @@ mod course_panel;
 #[cfg(not(target_os = "android"))]
 mod desktop;
 mod dialogs;
+mod files;
 mod history;
 mod importing;
 #[cfg(not(target_os = "android"))]
@@ -27,6 +28,8 @@ mod search;
 mod seeking;
 mod session;
 mod settings;
+mod signature;
+#[cfg_attr(target_os = "android", allow(dead_code))]
 mod snapshot;
 mod stats;
 mod stats_page;
@@ -54,6 +57,7 @@ pub use desktop::run;
 
 slint::include_modules!();
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 enum Mode {
     /// The normal app.
     Window,
@@ -97,6 +101,12 @@ fn start(
     wire_window(&ui);
     #[cfg(not(target_os = "android"))]
     caption::wire(&ui);
+    let device = ui.global::<Device>();
+    // DESKEMY_SNAPSHOT_TOUCH: the Android layout, offscreen on a computer.
+    let android = cfg!(target_os = "android") || (offscreen.is_some() && std::env::var_os("DESKEMY_SNAPSHOT_TOUCH").is_some());
+    device.set_android(android);
+    device.set_touch(android);
+    files::wire(&ui);
     let library = library::LibraryPage::new(db.clone());
     library.reload(&ui);
     let thumbs = paths::data_dir().map(|d| d.join(deskemy_core::courses::THUMBNAILS_DIR));
@@ -187,6 +197,10 @@ fn start(
         if let Some(file) = page.as_deref().and_then(|p| p.strip_prefix("pdf:")) {
             let width = std::env::var("DESKEMY_SNAPSHOT_WIDTH").ok().and_then(|w| w.parse::<f32>().ok()).unwrap_or(1280.0);
             pdf::sample(&ui, file, (width - 48.0).clamp(120.0, 880.0));
+        }
+        // "files:<folder>": the app's own file browser there (reading it only).
+        if let Some(folder) = page.as_deref().and_then(|p| p.strip_prefix("files:")) {
+            files::sample(&ui, std::path::Path::new(folder));
         }
         // "drop": the library with folders dragged over it.
         if page.as_deref() == Some("drop") {
@@ -355,6 +369,8 @@ fn start(
     pdf::register(&viewer);
     wire_pdf(&ui, &viewer);
     let mini = mini::MiniPlayer::new(&ui, config.clone());
+    #[cfg(target_os = "android")]
+    android::wire(&ui, player.session(), &config);
 
     // Updates: a quiet check shortly after launch (the Tauri app's), and
     // sweep the installer a previous update left in the temp dir.
@@ -820,6 +836,12 @@ fn wire_pdf(ui: &AppWindow, viewer: &std::rc::Rc<pdf::Viewer>) {
     pdf.on_zoom_by(move |direction| {
         if let Some(ui) = weak.upgrade() {
             v.zoom_by(&ui, direction);
+        }
+    });
+    let (v, weak) = (viewer.clone(), ui.as_weak());
+    pdf.on_zoom_to(move |zoom, y| {
+        if let Some(ui) = weak.upgrade() {
+            v.zoom_to(&ui, zoom, y);
         }
     });
     let (v, weak) = (viewer.clone(), ui.as_weak());

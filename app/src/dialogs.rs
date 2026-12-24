@@ -1,9 +1,9 @@
-// File and folder dialogs: rfd, or on Android the app's own file browser
-// (files.rs), as Android has no paths to give from its. rfd returns `None` both when the user
-// cancels and when the dialog never opened at all (#10: on Linux, no session
-// bus for the desktop portal and no zenity to fall back on), so a broken
-// dialog looked like a button that did nothing. `pick` checks first whether a
-// dialog can open here, and logs every empty return.
+// File and folder dialogs: rfd's, or on Android the app's own file browser
+// (files.rs), as Android's gives no paths. rfd returns `None` both when the
+// user cancels and when the dialog never opened at all (#10: on Linux, no
+// session bus for the desktop portal and no zenity to fall back on), so a
+// broken dialog looked like a button that did nothing. `pick` checks first
+// whether a dialog can open here, and logs every empty return.
 
 /// What came back from a dialog.
 pub enum Picked<T> {

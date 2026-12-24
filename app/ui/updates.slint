@@ -2,6 +2,7 @@
 // shows — as the Tauri app's.
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 
 export global Updates {
     /// "", "checking", "available", "latest", "downloading", "restarting" or "error".
@@ -62,6 +63,10 @@ export component UpdateBanner inherits Rectangle {
                 font-weight: 600;
             }
             update-touch := TouchArea {
+                x: Device.touch ? -8px : 0px;
+                y: self.x;
+                width: parent.width - 2 * self.x;
+                height: parent.height - 2 * self.y;
                 enabled: !root.busy;
                 mouse-cursor: pointer;
                 clicked => { Updates.install(); }
@@ -82,6 +87,10 @@ export component UpdateBanner inherits Rectangle {
                 colorize: Theme.on-primary-container;
             }
             close-touch := TouchArea {
+                x: Device.touch ? -8px : 0px;
+                y: self.x;
+                width: parent.width - 2 * self.x;
+                height: parent.height - 2 * self.y;
                 mouse-cursor: pointer;
                 clicked => { Updates.dismissed = true; }
             }

@@ -2,6 +2,7 @@
 // routes/tracks and routes/tracks/[id].
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 import { Course, DialogButton, Field, IconAction, MenuItem } from "course.slint";
 import { Library } from "library.slint";
 import { Plans, StudyPlanCard } from "plan.slint";
@@ -264,7 +265,7 @@ component NewTrackButton inherits DialogButton {
 export component TracksPage inherits Flickable {
     content-width: self.width;
     content-height: page.preferred-height;
-    property <length> page-width: min(self.width - 48px, 1024px);
+    property <length> page-width: min(self.width - Device.margins, 1024px);
     property <int> columns: root.page-width >= 640px ? 2 : 1;
     property <length> gap: 12px;
     property <length> card-width: (root.page-width - (root.columns - 1) * root.gap) / root.columns;
@@ -364,6 +365,10 @@ component MilestoneMenu inherits Rectangle {
         colorize: Theme.on-surface-variant;
     }
     touch := TouchArea {
+        x: Device.touch ? -6px : 0px;
+        y: self.x;
+        width: parent.width - 2 * self.x;
+        height: parent.height - 2 * self.y;
         mouse-cursor: pointer;
         clicked => { popup.show(); }
     }
@@ -807,7 +812,7 @@ component ProgressCard inherits Rectangle {
 /// ⋮ on the track: its header image, and deleting it.
 component TrackMenu inherits Rectangle {
     width: 36px;
-    height: 36px;
+    height: Device.touch ? 44px : 36px;
     border-radius: 6px;
     background: touch.has-hover ? Theme.surface-container-highest : transparent;
     accessible-role: button;
@@ -858,7 +863,7 @@ component TrackMenu inherits Rectangle {
 export component TrackPage inherits Flickable {
     content-width: self.width;
     content-height: page.preferred-height;
-    property <length> page-width: min(self.width - 48px, 1120px);
+    property <length> page-width: min(self.width - Device.margins, 1120px);
     /// Room for the roadmap and a side column beside it.
     property <bool> wide: root.page-width >= 860px;
 
@@ -1030,7 +1035,7 @@ component PlanChip inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     callback clicked;
-    height: 30px;
+    height: Device.touch ? 40px : 30px;
     width: chip-text.preferred-width + 24px;
     border-radius: 15px;
     border-width: 1px;
@@ -1073,6 +1078,10 @@ component CloseButton inherits Rectangle {
         colorize: Theme.on-surface-variant;
     }
     touch := TouchArea {
+        x: Device.touch ? -6px : 0px;
+        y: self.x;
+        width: parent.width - 2 * self.x;
+        height: parent.height - 2 * self.y;
         mouse-cursor: pointer;
         clicked => { Tracks.dialog = ""; }
     }

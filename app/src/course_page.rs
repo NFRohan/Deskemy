@@ -774,7 +774,7 @@ impl CoursePage {
 /// The clipboard's image, as image file bytes.
 #[cfg(target_os = "android")]
 fn clipboard_png() -> Result<Vec<u8>, String> {
-    crate::android::clipboard_image().ok_or_else(|| "There's no image on the clipboard.".to_string())
+    crate::platform::clipboard_image().ok_or_else(|| "There's no image on the clipboard.".to_string())
 }
 
 /// The clipboard's image, as PNG bytes.

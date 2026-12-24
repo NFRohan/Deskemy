@@ -3,6 +3,7 @@
 // come here too; several courses at once get a list (the batch).
 
 import { Theme } from "theme.slint";
+import { Device } from "device.slint";
 
 /// A course in the batch.
 export struct BatchCourse {
@@ -23,7 +24,7 @@ export global Import {
     in property <string> progress;
     /// The preview is confirmed and being written.
     in property <bool> importing;
-    in property <string> error;
+    in-out property <string> error;
 
     // The preview.
     in property <bool> open;
@@ -66,6 +67,42 @@ export global Import {
     callback batch-close();
 }
 
+/// The last import's failure, where the sidebar has no room for it (a tablet
+/// held upright). A tap puts it away.
+export component ImportError inherits Rectangle {
+    height: row.preferred-height;
+    border-radius: 8px;
+    background: Theme.surface-container-highest;
+    border-width: 1px;
+    border-color: Theme.error;
+    accessible-role: button;
+    accessible-label: Import.error;
+    accessible-action-default => { Import.error = ""; }
+    row := HorizontalLayout {
+        padding: 14px;
+        spacing: 12px;
+        Text {
+            text: Import.error;
+            color: Theme.on-surface;
+            font-size: Theme.body-sm;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            max-width: root.width - 60px;
+        }
+        Image {
+            source: @image-url("icons/x.svg");
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.on-surface-variant;
+        }
+    }
+    TouchArea {
+        clicked => { Import.error = ""; }
+    }
+}
+
 /// The sidebar's Add Folder button (icon only when collapsed).
 export component AddFolderButton inherits Rectangle {
     in property <bool> collapsed;
@@ -73,7 +110,7 @@ export component AddFolderButton inherits Rectangle {
     // During a batch it shows the batch again.
     property <bool> active: !root.busy || Import.batch-running;
 
-    height: 36px;
+    height: Device.touch ? 48px : 36px;
     border-radius: 4px;
     background: root.active && touch.has-hover ? Theme.inverse-primary : Theme.primary-container;
     opacity: root.active ? 1 : 0.6;
@@ -148,7 +185,7 @@ component Button inherits Rectangle {
     in property <bool> active: true;
     in property <bool> spinning;
     callback clicked;
-    height: 36px;
+    height: Device.touch ? 44px : 36px;
     width: row.preferred-width;
     border-radius: 4px;
     background: root.primary ? (root.active && touch.has-hover ? Theme.inverse-primary : Theme.primary-container)
@@ -251,6 +288,10 @@ export component ImportDialog inherits Rectangle {
                                     colorize: Theme.on-surface-variant;
                                 }
                                 close := TouchArea {
+                                    x: Device.touch ? -6px : 0px;
+                                    y: self.x;
+                                    width: parent.width - 2 * self.x;
+                                    height: parent.height - 2 * self.y;
                                     enabled: !Import.importing;
                                     mouse-cursor: pointer;
                                     clicked => { Import.cancel(); }
@@ -511,6 +552,10 @@ export component BatchDialog inherits Rectangle {
                                     colorize: Theme.on-surface-variant;
                                 }
                                 close := TouchArea {
+                                    x: Device.touch ? -6px : 0px;
+                                    y: self.x;
+                                    width: parent.width - 2 * self.x;
+                                    height: parent.height - 2 * self.y;
                                     mouse-cursor: pointer;
                                     clicked => { Import.batch-close(); }
                                 }
@@ -544,6 +589,10 @@ export component BatchDialog inherits Rectangle {
                                 accessible-role: button;
                                 accessible-action-default => { Import.batch-as-one(); }
                                 as-one := TouchArea {
+                                    x: Device.touch ? -10px : 0px;
+                                    y: self.x;
+                                    width: parent.width - 2 * self.x;
+                                    height: parent.height - 2 * self.y;
                                     mouse-cursor: pointer;
                                     clicked => { Import.batch-as-one(); }
                                 }

@@ -1,0 +1,274 @@
+// Choosing a folder or file inside the app (Android, where the system's own
+// picker gives no path to it): the device's storage, then its folders.
+
+import { Theme } from "theme.slint";
+import { Device } from "device.slint";
+import { DialogButton } from "course.slint";
+
+export struct FileEntry {
+    name: string,
+    /// "12 videos", "3 folders", "Empty", or a file's size.
+    detail: string,
+    folder: bool,
+    /// Storage (internal, an SD card) rather than a folder in it.
+    storage: bool,
+    /// Can be opened or chosen; the others are there to find one's way.
+    active: bool,
+}
+
+export global Files {
+    in-out property <bool> open;
+    in property <string> title;
+    /// What to do here, or why nothing can be done.
+    in property <string> hint;
+    /// The storage's name and the folders down to this one.
+    in property <[string]> crumbs;
+    in property <[FileEntry]> entries;
+    in property <bool> loading;
+    in property <string> error;
+    /// The button's words, and whether this folder can be chosen; "" where a
+    /// file is picked instead.
+    in property <string> choose-label;
+    in property <bool> can-choose;
+    /// "Cancel", or "Close" when it's only a look.
+    in property <string> close-label;
+    callback enter(int);
+    callback crumb(int);
+    callback choose();
+    /// Up a folder; from the top, closes.
+    callback back();
+    callback cancel();
+}
+
+component EntryRow inherits Rectangle {
+    in property <FileEntry> entry;
+    callback clicked;
+
+    height: 56px;
+    border-radius: 8px;
+    background: touch.pressed ? Theme.surface-container-highest
+        : touch.has-hover ? Theme.surface-container-high : transparent;
+    opacity: root.entry.active ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.entry.name;
+    accessible-enabled: root.entry.active;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 14px;
+        Image {
+            source: root.entry.storage ? @image-url("icons/layers.svg")
+                : root.entry.folder ? @image-url("icons/folder-open.svg") : @image-url("icons/file.svg");
+            width: 22px;
+            height: 22px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.entry.folder ? Theme.primary : Theme.on-surface-variant;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.entry.name;
+                color: Theme.on-surface;
+                font-size: Theme.body-md;
+                overflow: elide;
+            }
+            if root.entry.detail != "": Text {
+                text: root.entry.detail;
+                color: Theme.on-surface-variant;
+                font-size: Theme.label-md;
+                overflow: elide;
+            }
+        }
+        if root.entry.folder: Image {
+            source: @image-url("icons/chevron-right.svg");
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.on-surface-variant;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.entry.active;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The browser, over the dimmed window.
+export component FilesDialog inherits Rectangle {
+    background: #00000099;
+    property <length> card-width: min(640px, root.width - 32px);
+
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                Files.cancel();
+                return accept;
+            }
+            if event.text == Key.Backspace {
+                Files.back();
+                return accept;
+            }
+            return reject;
+        }
+        TouchArea { }
+
+        Rectangle {
+            width: root.card-width;
+            height: min(760px, root.height - Device.inset-top - Device.inset-bottom - 32px);
+            y: Device.inset-top + (root.height - Device.inset-top - Device.inset-bottom - self.height) / 2;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.outline-variant;
+            background: Theme.surface-container;
+            clip: true;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Text {
+                            text: Files.title;
+                            color: Theme.on-surface;
+                            font-size: Theme.headline-md;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        if Files.hint != "" && Device.storage-granted: Text {
+                            text: Files.hint;
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.body-sm;
+                            wrap: word-wrap;
+                            max-width: root.card-width - 40px;
+                        }
+                    }
+                }
+
+                // Where this is: each folder leads back to itself.
+                if Device.storage-granted: crumbs := Flickable {
+                    height: 40px;
+                    content-width: max(self.width, trail.preferred-width);
+                    // Its end in view: the folder one is in.
+                    content-x: min(0px, self.width - self.content-width);
+                    trail := HorizontalLayout {
+                        alignment: start;
+                        spacing: 2px;
+                        for name[i] in Files.crumbs: HorizontalLayout {
+                            spacing: 2px;
+                            if i > 0: Image {
+                                source: @image-url("icons/chevron-right.svg");
+                                width: 14px;
+                                height: 14px;
+                                y: (parent.height - self.height) / 2;
+                                colorize: Theme.outline;
+                            }
+                            Rectangle {
+                                width: min(220px, label.preferred-width + 16px);
+                                border-radius: 6px;
+                                background: crumb.pressed ? Theme.surface-container-highest : transparent;
+                                label := Text {
+                                    x: 8px;
+                                    width: parent.width - 16px;
+                                    text: name;
+                                    color: i == Files.crumbs.length - 1 ? Theme.on-surface : Theme.primary;
+                                    font-size: Theme.body-sm;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                crumb := TouchArea {
+                                    enabled: i < Files.crumbs.length - 1;
+                                    mouse-cursor: self.enabled ? pointer : default;
+                                    clicked => { Files.crumb(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 8px;
+                    background: Theme.surface-container-low;
+                    clip: true;
+
+                    if Device.storage-granted: list := Flickable {
+                        // (No `in` a ListView: rows of one height, few enough.)
+                        content-height: rows.preferred-height;
+                        rows := VerticalLayout {
+                            alignment: start;
+                            padding: 6px;
+                            for entry[i] in Files.entries: EntryRow {
+                                entry: entry;
+                                clicked => { Files.enter(i); }
+                            }
+                        }
+                    }
+                    if Device.storage-granted && Files.entries.length == 0: Text {
+                        text: Files.error != "" ? Files.error : Files.loading ? "Looking…" : "This folder is empty.";
+                        width: parent.width - 48px;
+                        color: Files.error != "" ? Theme.error : Theme.on-surface-variant;
+                        font-size: Theme.body-md;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+
+                    // Android asks nothing by itself for this: its settings do.
+                    if !Device.storage-granted: VerticalLayout {
+                        alignment: center;
+                        spacing: 16px;
+                        padding: 24px;
+                        Text {
+                            text: "Deskemy needs to see your files";
+                            color: Theme.on-surface;
+                            font-size: Theme.headline-sm;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "Your courses stay where they are, and Deskemy plays them from there. Android opens its settings: turn on “Allow access to manage all files” for Deskemy, then come back.";
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.body-md;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            DialogButton {
+                                text: "Open Android's settings";
+                                kind: "primary";
+                                clicked => { Device.ask-for-storage(); }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    DialogButton {
+                        text: Files.close-label;
+                        clicked => { Files.cancel(); }
+                    }
+                    if Files.choose-label != "" && Device.storage-granted: DialogButton {
+                        text: Files.choose-label;
+                        kind: "primary";
+                        active: Files.can-choose;
+                        clicked => { Files.choose(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -18,19 +18,34 @@ import { Search, SearchPage, SearchRow, SubtitleRow } from "search.slint";
 import { PickRow, TrackCard, TrackCourseRow, TrackDialogs, TrackPage, Tracks, TracksPage } from "career.slint";
 import { HeatCell, LearningStats, StatsPage, WeekBar } from "stats_page.slint";
 import { ImportConfirm, Prefs, SettingsPage } from "settings.slint";
-import { BatchCourse, BatchDialog, DropOverlay, Import, ImportDialog } from "import.slint";
+import { BatchCourse, BatchDialog, DropOverlay, Import, ImportDialog, ImportError } from "import.slint";
 import { Pdf, PdfPage, PdfViewer } from "pdf.slint";
 import { PlanChoice, PlanDay, PlanLecture, PlanWeekDay, Plans } from "plan.slint";
 import { UpdateBanner, Updates } from "updates.slint";
+import { FileEntry, Files, FilesDialog } from "files.slint";
+import { Device } from "device.slint";
 import { Theme } from "theme.slint";
 
 export {
-    PlanChoice, PlanDay, PlanLecture, PlanWeekDay, Plans,
+    PlanChoice, PlanDay, PlanLecture, PlanWeekDay, Plans, Device, FileEntry, Files,
     BookmarkEntry, BookmarkGroup, HistoryGroup, HistoryRow, Lists, Search, SearchRow, SubtitleRow,
     PickRow, TrackCard, TrackCourseRow, Tracks, LearningStats, HeatCell, WeekBar, Prefs, BatchCourse, Import, Updates,
     BookmarkRow, Course, CourseCard, CurriculumLecture, CurriculumSection, Hero, LectureRow, Library, MenuItem,
     Nav, PairRow, Pdf, PdfPage, Playback, ResourceGroup, ResourceItem, SectionRow, SelectOption, StatGroup, StatLine, StatRow, Theme,
     WindowChrome,
+}
+
+/// Keeps `Device` told about the window. An element of its own: a binding on
+/// a global's property needs one to sit on.
+component DeviceLink inherits Rectangle {
+    in-out property <bool> compact <=> Device.compact;
+    in-out property <bool> small <=> Device.small;
+    in-out property <bool> upright <=> Device.upright;
+    in-out property <length> top <=> Device.inset-top;
+    in-out property <length> bottom <=> Device.inset-bottom;
+    in-out property <length> left <=> Device.inset-left;
+    in-out property <length> right <=> Device.inset-right;
+    in-out property <length> keyboard <=> Device.keyboard;
 }
 
 export component AppWindow inherits Window {
@@ -40,8 +55,8 @@ export component AppWindow inherits Window {
     preferred-width: 1280px;
     preferred-height: 800px;
     // The mini player goes down to a small 16:9 tile.
-    min-width: Playback.mini ? 240px : 900px;
-    min-height: Playback.mini ? 135px : 600px;
+    min-width: Device.touch ? 0px : Playback.mini ? 240px : 900px;
+    min-height: Device.touch ? 0px : Playback.mini ? 135px : 600px;
     always-on-top: Playback.mini;
     // Frameless: the top bar (and the player's header) are the title bar.
     no-frame: true;
@@ -52,6 +67,20 @@ export component AppWindow inherits Window {
     // A notch heavier than Inter's regular: subpixel text renders thinner
     // than the Tauri app's did.
     default-font-weight: 500;
+
+    DeviceLink {
+        width: 0px;
+        height: 0px;
+        compact: Device.touch && root.width < 900px;
+        small: Device.touch && root.width < 600px;
+        upright: Device.touch && root.height > root.width;
+        // In fullscreen and the floating window the bars are away.
+        top: Playback.fullscreen || Playback.mini ? 0px : root.safe-area-insets.top;
+        bottom: Playback.fullscreen || Playback.mini ? 0px : root.safe-area-insets.bottom;
+        left: Playback.fullscreen || Playback.mini ? 0px : root.safe-area-insets.left;
+        right: Playback.fullscreen || Playback.mini ? 0px : root.safe-area-insets.right;
+        keyboard: root.virtual-keyboard-size.height;
+    }
 
     // Keep the maximize/restore glyph honest however the window changed
     // (button, double-click, Win+↑, snapping).
@@ -85,17 +114,23 @@ export component AppWindow inherits Window {
     in property <bool> playing;
     in property <image> video-frame;
     // The course panel sits beside the video, which narrows to make room.
-    property <length> panel-width: root.playing && Playback.panel-open && !Playback.mini ? 340px : 0px;
+    // On a tablet held upright it goes under the video instead.
+    property <bool> panel-shown: root.playing && Playback.panel-open && !Playback.mini;
+    property <bool> panel-below: root.panel-shown && Device.compact && Device.upright;
+    property <length> panel-width: root.panel-shown && !root.panel-below ? 340px : 0px;
+    property <length> panel-height: root.panel-below ? root.height - root.bar-height - root.width * 9 / 16 : 0px;
     // In a window the player has a title bar above the video, as the Tauri app.
-    property <length> bar-height: root.playing && !Playback.fullscreen && !Playback.mini ? 48px : 0px;
+    property <length> bar-height: root.playing && !Playback.fullscreen && !Playback.mini ? 48px + Device.inset-top : 0px;
     out property <length> video-width: video.width;
     out property <length> video-height: video.height;
+    out property <length> video-x: video.x;
+    out property <length> video-y: video.y;
 
     video := Image {
         x: 0;
         y: root.bar-height;
         width: parent.width - root.panel-width;
-        height: parent.height - root.bar-height;
+        height: parent.height - root.bar-height - root.panel-height;
         source: root.video-frame;
         image-fit: fill;
         visible: root.playing;
@@ -113,32 +148,36 @@ export component AppWindow inherits Window {
         x: 0;
         y: root.bar-height;
         width: parent.width - root.panel-width;
-        height: parent.height - root.bar-height;
+        // Above the on-screen keyboard, so its dialogs are.
+        height: parent.height - root.bar-height - max(root.panel-height, Device.keyboard);
     }
 
-    if root.playing && Playback.mini: MiniPlayer {
+    // (Android's floating window has room for the picture only.)
+    if root.playing && Playback.mini && !Device.android: MiniPlayer {
         x: 0;
         y: 0;
         width: parent.width;
         height: parent.height;
     }
 
-    if root.playing && Playback.panel-open && !Playback.mini: CoursePanel {
-        x: parent.width - root.panel-width;
-        y: root.bar-height;
-        width: root.panel-width;
-        height: parent.height - root.bar-height;
+    if root.panel-shown: CoursePanel {
+        x: root.panel-below ? 0px : parent.width - root.panel-width;
+        y: root.panel-below ? parent.height - root.panel-height : root.bar-height;
+        width: root.panel-below ? parent.width : root.panel-width;
+        height: root.panel-below ? root.panel-height : parent.height - root.bar-height;
     }
 
     // Everything but the player: sidebar, top bar and the current page.
     if !root.playing: HorizontalLayout {
         width: parent.width;
         height: parent.height;
+        padding-right: Device.inset-right;
 
         Sidebar { }
 
         VerticalLayout {
             horizontal-stretch: 1;
+            padding-bottom: max(Device.inset-bottom, Device.keyboard);
             TopBar { }
             if (Updates.status == "available" || Updates.status == "downloading" || Updates.status == "restarting")
                 && !Updates.dismissed: UpdateBanner { }
@@ -168,24 +207,29 @@ export component AppWindow inherits Window {
 
     // Page dialogs dim the whole window, sidebar included.
     if root.course-dialog: CourseDialogs {
+        y: 0px;
         width: parent.width;
-        height: parent.height;
+        height: parent.height - Device.keyboard;
     }
     if root.import-dialog: ImportDialog {
+        y: 0px;
         width: parent.width;
-        height: parent.height;
+        height: parent.height - Device.keyboard;
     }
     if root.batch-dialog: BatchDialog {
+        y: 0px;
         width: parent.width;
-        height: parent.height;
+        height: parent.height - Device.keyboard;
     }
     if root.import-confirm: ImportConfirm {
+        y: 0px;
         width: parent.width;
-        height: parent.height;
+        height: parent.height - Device.keyboard;
     }
     if root.track-dialog: TrackDialogs {
+        y: 0px;
         width: parent.width;
-        height: parent.height;
+        height: parent.height - Device.keyboard;
     }
 
     if !root.playing && !root.page-dialog && !Pdf.open && Import.drop-hover: DropOverlay {
@@ -195,6 +239,19 @@ export component AppWindow inherits Window {
 
     // Over everything: the library, or the paused player.
     if Pdf.open: PdfViewer {
+        y: 0px;
+        width: parent.width;
+        height: parent.height - Device.keyboard;
+    }
+
+    if Device.compact && !root.playing && Import.error != "" && !Import.open && !Import.batch-open: ImportError {
+        width: min(parent.width - 96px, 480px);
+        x: 64px + (parent.width - 64px - self.width) / 2;
+        y: parent.height - self.height - Device.inset-bottom - 16px;
+    }
+
+    // Android: choosing a folder or file, for whatever's under it.
+    if Files.open: FilesDialog {
         width: parent.width;
         height: parent.height;
     }

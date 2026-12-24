@@ -5,6 +5,7 @@
 import { Nav, TitleBar, WindowChrome } from "shell.slint";
 import { Library } from "library.slint";
 import { Pdf } from "pdf.slint";
+import { Device } from "device.slint";
 
 /// One entry in a track / chapter / speed menu.
 export struct MenuItem {
@@ -177,6 +178,9 @@ export global Playback {
     callback leave-mini();
     /// The controls faded (true) or came back: hide / show the pointer.
     callback cursor-hidden(bool);
+    /// Subtitles this much higher (percent of the picture's room), clear of
+    /// the controls.
+    callback raise-subtitles(int);
     callback pick-speed(int);
     callback pick-subtitle(int);
     callback pick-audio(int);
@@ -232,8 +236,8 @@ export component IconButton inherits Rectangle {
     in property <bool> on;
     callback clicked;
 
-    width: 38px;
-    height: 38px;
+    width: Device.touch ? 44px : 38px;
+    height: self.width;
     border-radius: self.width / 2;
     background: root.active ? #ffffff2e : touch.has-hover && root.enabled ? #ffffff1f : transparent;
 
@@ -288,7 +292,7 @@ export component Scrubber inherits Rectangle {
     property <float> shown: max(0, min(1, touch.pressed ? root.preview : root.value));
     property <length> track: touch.has-hover || touch.pressed ? root.thickness + 2px : root.thickness;
 
-    height: 20px;
+    height: Device.touch ? 36px : 20px;
 
     Rectangle {
         y: (parent.height - root.track) / 2;
@@ -324,7 +328,7 @@ export component Scrubber inherits Rectangle {
         height: root.track + 8px;
     }
 
-    if touch.has-hover || touch.pressed: Rectangle {
+    if touch.has-hover || touch.pressed || Device.touch: Rectangle {
         x: root.width * root.shown - self.width / 2;
         width: root.thumb;
         height: root.thumb;
@@ -420,6 +424,8 @@ component PromptRow inherits Rectangle {
                 colorize: root.item.done ? #ffffffcc : tick-touch.has-hover ? #ffffffb3 : #ffffff4d;
             }
             tick-touch := TouchArea {
+                x: Device.touch ? -14px : 0px;
+                width: parent.width - 2 * self.x;
                 mouse-cursor: pointer;
                 clicked => { Playback.toggle-resource(root.item.id, !root.item.done); }
             }
@@ -454,7 +460,7 @@ component Chip inherits Rectangle {
     in property <bool> selected;
     callback clicked;
 
-    height: 36px;
+    height: Device.touch ? 44px : 36px;
     min-width: 56px;
     // Room either side of the label, so longer ones ("Next lecture") breathe.
     preferred-width: max(56px, label.preferred-width + 28px);
@@ -477,7 +483,7 @@ component MenuRow inherits Rectangle {
     in property <MenuItem> item;
     callback clicked;
 
-    height: 36px;
+    height: Device.touch ? 44px : 36px;
     border-radius: 6px;
     background: touch.has-hover ? #ffffff1a : transparent;
 
@@ -518,21 +524,68 @@ component MenuRow inherits Rectangle {
 }
 
 /// The player overlay. Reads and drives the `Playback` global directly.
+/// A round button over the middle of the picture (touch).
+component BigButton inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> size: 60px;
+    in property <bool> enabled: true;
+    callback clicked;
+    alignment: center;
+    Rectangle {
+        width: root.size;
+        height: root.size;
+        border-radius: root.size / 2;
+        background: touch.pressed ? #000000cc : #00000080;
+        opacity: root.enabled ? 1 : 0.4;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
+        Image {
+            source: root.icon;
+            width: root.size * 0.55;
+            height: root.size * 0.55;
+            colorize: #ffffff;
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
 export component PlayerOverlay inherits Rectangle {
+    /// Android's navigation bar, under the controls (not with the course's
+    /// contents below the video).
+    property <length> inset: Device.compact && Device.upright && Playback.panel-open ? 0px : Device.inset-bottom;
+    /// A phone held upright, or on its side beside the course's contents: not
+    /// every button fits.
+    property <bool> tight: Device.touch && root.width < 600px;
     in-out property <bool> controls-shown: true;
     // Never auto-hide mid-drag or with a menu open; nor, while the pointer is
     // in the window, when paused or while it rests on the controls. Once it
     // leaves the window they tuck away regardless.
     property <bool> pinned: seek-bar.dragging || volume-bar.dragging || Playback.open-menu != ""
-        || (hover-area.has-hover && (Playback.paused || !picture.has-hover));
+        || (hover-area.has-hover && (Playback.paused || !picture.has-hover))
+        // Without a pointer there's no resting on them: paused, they stay.
+        || (Device.touch && Playback.paused);
     // In a window the controls always tuck away (they sit over the video); in
     // fullscreen only with the setting on, as the Tauri player.
-    property <bool> may-hide: !Playback.fullscreen || Playback.autohide-fullscreen;
+    property <bool> may-hide: !Playback.fullscreen || Playback.autohide-fullscreen || Device.touch;
     // The end-of-lecture resources card brings them (and the pointer) back.
     property <bool> shown: root.controls-shown || !root.may-hide || Playback.open-menu == "exercise";
     // The pointer goes with the controls. `mouse-cursor` alone isn't enough:
     // Slint applies it on the next mouse event, and they fade while it's still.
     changed shown => { Playback.cursor-hidden(!root.shown); }
+    // Touch: paused, the controls stay, and would cover the line one paused to
+    // read.
+    property <int> subtitles-up: Device.touch && root.shown ? round(100 * (110px + root.inset) / root.height) : 0;
+    changed subtitles-up => { Playback.raise-subtitles(root.subtitles-up); }
+    init => {
+        if Device.touch {
+            Playback.raise-subtitles(root.subtitles-up);
+        }
+    }
 
     function toggle-menu(name: string) {
         Playback.open-menu = Playback.open-menu == name ? "" : name;
@@ -723,8 +776,56 @@ export component PlayerOverlay inherits Rectangle {
         }
     }
 
+    /// Which side was double-tapped (-1 back, 1 forward), while it shows.
+    property <int> tapped-side;
+    property <int> tapped-seconds;
+
+    /// A tap on the picture (touch): the controls come or go; twice at a
+    /// side skips 10 seconds, and each tap after it 10 more.
+    function tap(at: float) {
+        if Playback.open-menu != "" {
+            Playback.open-menu = "";
+            return;
+        }
+        if single-tap.running || skip-shown.running {
+            single-tap.running = false;
+            if at < 0.35 || at > 0.65 {
+                if skip-shown.running && (at < 0.5) == (root.tapped-side < 0) {
+                    root.tapped-seconds += 10;
+                } else {
+                    root.tapped-seconds = 10;
+                }
+                root.tapped-side = at < 0.5 ? -1 : 1;
+                Playback.seek-by(10 * root.tapped-side);
+                skip-shown.running = false;
+                skip-shown.running = true;
+            } else {
+                Playback.toggle-pause();
+            }
+            return;
+        }
+        single-tap.running = true;
+    }
+    single-tap := Timer {
+        interval: 250ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if root.controls-shown && root.may-hide {
+                root.controls-shown = false;
+            } else {
+                root.wake();
+            }
+        }
+    }
+    skip-shown := Timer {
+        interval: 700ms;
+        running: false;
+        triggered => { self.running = false; }
+    }
+
     idle := Timer {
-        interval: 2.5s;
+        interval: Device.touch ? 4s : 2.5s;
         running: root.controls-shown && root.may-hide && !root.pinned;
         triggered => {
             // In case it was re-armed anyway: never hide over an open menu.
@@ -744,8 +845,16 @@ export component PlayerOverlay inherits Rectangle {
         // and loses hover when the pointer leaves the window.
         hover-area := TouchArea {
         mouse-cursor: root.shown ? MouseCursor.default : MouseCursor.none;
-        changed mouse-x => { root.wake(); }
-        changed mouse-y => { root.wake(); }
+        changed mouse-x => {
+            if !Device.touch {
+                root.wake();
+            }
+        }
+        changed mouse-y => {
+            if !Device.touch {
+                root.wake();
+            }
+        }
 
         // Below the controls. A click on the picture only closes an open menu
         // — it doesn't pause, so a double-click (fullscreen) can't also
@@ -753,8 +862,16 @@ export component PlayerOverlay inherits Rectangle {
         // see `hover-area`.)
         picture := TouchArea {
             mouse-cursor: root.shown ? MouseCursor.default : MouseCursor.none;
-            moved => { root.wake(); }
+            moved => {
+                if !Device.touch {
+                    root.wake();
+                }
+            }
             clicked => {
+                if Device.touch {
+                    root.tap(self.mouse-x / self.width);
+                    return;
+                }
                 if Playback.open-menu != "" {
                     Playback.open-menu = "";
                 }
@@ -762,7 +879,27 @@ export component PlayerOverlay inherits Rectangle {
             }
             // (The mouse's back button is handled for the whole window, in
             // main.rs's wire_mouse_back.)
-            double-clicked => { Playback.toggle-fullscreen(); }
+            double-clicked => {
+                if !Device.touch {
+                    Playback.toggle-fullscreen();
+                }
+            }
+        }
+
+        // How far a double tap has skipped, on its side.
+        if skip-shown.running: Rectangle {
+            x: root.tapped-side < 0 ? root.width * 0.18 - self.width / 2 : root.width * 0.82 - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            width: 96px;
+            height: 96px;
+            border-radius: 48px;
+            background: #000000a6;
+            Text {
+                text: (root.tapped-side < 0 ? "−" : "+") + root.tapped-seconds + "s";
+                color: #ffffff;
+                font-size: 20px;
+                font-weight: 700;
+            }
         }
 
         controls := Rectangle {
@@ -827,13 +964,62 @@ export component PlayerOverlay inherits Rectangle {
                 background: @linear-gradient(0deg, #000000e6 0%, #000000a6 45%, #00000000 100%);
             }
 
+            // Touch: play and the skips in the middle, where thumbs find them.
+            if Device.touch && Playback.open-menu == "": HorizontalLayout {
+                x: (parent.width - self.width) / 2;
+                // (Clear of the bar below, where the picture is low.)
+                y: max(0px, min((parent.height - self.height) / 2, parent.height - root.inset - 126px - self.height));
+                width: self.preferred-width;
+                height: 84px;
+                spacing: root.tight ? 14px : 36px;
+                if root.tight: BigButton {
+                    size: 44px;
+                    icon: @image-url("icons/m-skip-previous.svg");
+                    label: "Previous lecture";
+                    enabled: Playback.has-previous;
+                    clicked => { Playback.previous(); }
+                }
+                BigButton {
+                    icon: @image-url("icons/m-replay-10.svg");
+                    label: "Back 10 seconds";
+                    clicked => {
+                        Playback.seek-by(-10);
+                        root.wake();
+                    }
+                }
+                BigButton {
+                    size: 84px;
+                    icon: Playback.paused ? @image-url("icons/m-play-arrow.svg") : @image-url("icons/m-pause.svg");
+                    label: Playback.paused ? "Play" : "Pause";
+                    clicked => {
+                        Playback.toggle-pause();
+                        root.wake();
+                    }
+                }
+                BigButton {
+                    icon: @image-url("icons/m-forward-10.svg");
+                    label: "Forward 10 seconds";
+                    clicked => {
+                        Playback.seek-by(10);
+                        root.wake();
+                    }
+                }
+                if root.tight: BigButton {
+                    size: 44px;
+                    icon: @image-url("icons/m-skip-next.svg");
+                    label: "Next lecture";
+                    enabled: Playback.has-next;
+                    clicked => { Playback.next(); }
+                }
+            }
+
             // Track / chapter / speed menu, floating above the bar at the right.
             if Playback.open-menu == "speed" || Playback.open-menu == "sub"
                 || Playback.open-menu == "audio" || Playback.open-menu == "chapters": Rectangle {
                 // Scrolls past 420px, or past the room above the bar in a small window.
-                property <length> list-height: min(menu-list.preferred-height, min(420px, parent.height - 140px));
+                property <length> list-height: min(menu-list.preferred-height, min(420px, parent.height - 140px - root.inset));
                 x: parent.width - self.width - 20px;
-                y: parent.height - 108px - self.height;
+                y: parent.height - (Device.touch ? 126px : 108px) - root.inset - self.height;
                 width: 320px;
                 height: self.list-height;
                 border-radius: 12px;
@@ -926,10 +1112,10 @@ export component PlayerOverlay inherits Rectangle {
             // Bottom: seek bar, then transport and track/view controls.
             VerticalLayout {
                 y: parent.height - self.height;
-                height: 104px;
+                height: (Device.touch ? 122px : 104px) + root.inset;
                 padding-left: 20px;
                 padding-right: 20px;
-                padding-bottom: 14px;
+                padding-bottom: (Device.touch ? 10px : 14px) + root.inset;
                 spacing: 6px;
 
                 HorizontalLayout {
@@ -966,30 +1152,32 @@ export component PlayerOverlay inherits Rectangle {
                     spacing: 4px;
                     alignment: stretch;
 
-                    IconButton {
+                    // (Where it's tight these are in the middle, and what doesn't
+                    // fit waits for the phone to be turned.)
+                    if !root.tight: IconButton {
                         icon: @image-url("icons/m-skip-previous.svg");
                         enabled: Playback.has-previous;
                         clicked => { Playback.previous(); }
                     }
-                    IconButton {
+                    if !Device.touch: IconButton {
                         icon: @image-url("icons/m-replay-10.svg");
                         clicked => { Playback.seek-by(-10); }
                     }
-                    IconButton {
+                    if !Device.touch: IconButton {
                         icon: Playback.paused ? @image-url("icons/m-play-arrow.svg") : @image-url("icons/m-pause.svg");
                         clicked => { Playback.toggle-pause(); }
                     }
-                    IconButton {
+                    if !Device.touch: IconButton {
                         icon: @image-url("icons/m-forward-10.svg");
                         clicked => { Playback.seek-by(10); }
                     }
-                    IconButton {
+                    if !root.tight: IconButton {
                         icon: @image-url("icons/m-skip-next.svg");
                         enabled: Playback.has-next;
                         clicked => { Playback.next(); }
                     }
                     Text {
-                        text: Playback.ends-at;
+                        text: Device.compact ? "" : Playback.ends-at;
                         color: #ffffffcc;
                         font-size: 13px;
                         vertical-alignment: center;
@@ -1001,8 +1189,8 @@ export component PlayerOverlay inherits Rectangle {
                         alignment: end;
                         padding-right: 12px;
 
-                        if Playback.up-next != "": Rectangle {
-                            max-width: 380px;
+                        if Playback.up-next != "" && !Device.compact: Rectangle {
+                            max-width: Device.touch ? 260px : 380px;
                             border-radius: 6px;
                             background: up-next-touch.has-hover ? #ffffff1f : transparent;
 
@@ -1031,19 +1219,21 @@ export component PlayerOverlay inherits Rectangle {
                         }
                     }
 
-                    IconButton {
+                    // (A tablet has its own volume keys.)
+                    if !Device.touch: IconButton {
                         icon: Playback.muted || Playback.volume == 0
                             ? @image-url("icons/m-volume-off.svg")
                             : @image-url("icons/m-volume-up.svg");
                         clicked => { Playback.toggle-mute(); }
                     }
                     volume-bar := Scrubber {
-                        width: 96px;
+                        width: Device.touch ? 0px : 96px;
+                        visible: !Device.touch;
                         y: (38px - self.height) / 2;
                         value: Playback.muted ? 0 : Playback.volume / 100;
                         changed(v) => { Playback.set-volume(v * 100); }
                     }
-                    Rectangle { width: 10px; }
+                    if !Device.touch: Rectangle { width: 10px; }
                     if Playback.in-library: IconButton {
                         icon: @image-url("icons/m-bookmark-add.svg");
                         active: Playback.open-menu == "bookmark";
@@ -1071,7 +1261,7 @@ export component PlayerOverlay inherits Rectangle {
                         selected: false;
                         clicked => { root.toggle-menu("sleep"); }
                     }
-                    if Playback.sleep-mode != "minutes": IconButton {
+                    if Playback.sleep-mode != "minutes" && !root.tight: IconButton {
                         icon: @image-url("icons/m-bedtime.svg");
                         active: Playback.open-menu == "sleep" || Playback.sleep-mode != "off";
                         clicked => { root.toggle-menu("sleep"); }
@@ -1079,7 +1269,7 @@ export component PlayerOverlay inherits Rectangle {
 
                     // The A–B loop: its button, or while one is set, its
                     // stretch (a press goes on to the end, or turns it off).
-                    if Playback.loop-a < 0: IconButton {
+                    if Playback.loop-a < 0 && !root.tight: IconButton {
                         icon: @image-url("icons/m-repeat.svg");
                         accessible-role: button;
                         accessible-label: "Loop a stretch (A)";
@@ -1096,8 +1286,8 @@ export component PlayerOverlay inherits Rectangle {
                     // Speed: shows the current rate, like the Tauri picker.
                     Rectangle {
                         width: max(44px, speed-text.preferred-width + 16px);
-                        height: 38px;
-                        border-radius: 19px;
+                        height: Device.touch ? 44px : 38px;
+                        border-radius: self.height / 2;
                         background: Playback.open-menu == "speed" ? #ffffff2e : speed-touch.has-hover ? #ffffff1f : transparent;
                         speed-text := Text {
                             text: Playback.speed-label;
@@ -1110,17 +1300,25 @@ export component PlayerOverlay inherits Rectangle {
                             clicked => { root.toggle-menu("speed"); }
                         }
                     }
-                    IconButton {
+                    if !Device.touch: IconButton {
                         icon: @image-url("icons/m-keyboard.svg");
                         active: Playback.open-menu == "shortcuts";
                         clicked => { root.toggle-menu("shortcuts"); }
+                    }
+                    // (Its key is I; touch has none. Held upright there's no room.)
+                    if Device.touch && !Device.compact: IconButton {
+                        icon: @image-url("icons/info.svg");
+                        active: Playback.stats-open;
+                        accessible-role: button;
+                        accessible-label: "Playback info";
+                        clicked => { Playback.toggle-stats(); }
                     }
                     if Playback.in-library: IconButton {
                         icon: @image-url("icons/m-view-sidebar.svg");
                         active: Playback.panel-open;
                         clicked => { root.toggle-panel(); }
                     }
-                    IconButton {
+                    if !root.tight: IconButton {
                         icon: @image-url("icons/m-picture-in-picture.svg");
                         clicked => { Playback.toggle-mini(); }
                     }
@@ -1386,7 +1584,7 @@ export component PlayerOverlay inherits Rectangle {
                                 saved := VerticalLayout {
                                     spacing: 2px;
                                     for mark in Playback.bookmarks: Rectangle {
-                                        height: 36px;
+                                        height: Device.touch ? 44px : 36px;
                                         border-radius: 6px;
                                         background: mark-touch.has-hover ? #ffffff1a : transparent;
 
@@ -1415,9 +1613,9 @@ export component PlayerOverlay inherits Rectangle {
                                             IconButton {
                                                 icon: @image-url("icons/trash-2.svg");
                                                 icon-size: 16px;
-                                                width: 32px;
-                                                height: 32px;
-                                                y: 2px;
+                                                width: Device.touch ? 44px : 32px;
+                                                height: self.width;
+                                                y: (parent.height - self.height) / 2;
                                                 clicked => {
                                                     Playback.delete-bookmark(mark.id);
                                                     label.focus();

@@ -1,0 +1,32 @@
+// What the app runs on, as far as the UI cares. On a computer everything
+// here stays as it is.
+
+export global Device {
+    /// Fingers, not a pointer: nothing to hover, bigger targets.
+    in property <bool> touch;
+    /// Android's own ways: no window buttons, its picture-in-picture.
+    in property <bool> android;
+    /// Too narrow for the sidebar with its labels beside a page (a tablet
+    /// held upright). Set by the window.
+    in-out property <bool> compact;
+    /// A phone held upright: pages in one column. Set by the window too.
+    in-out property <bool> small;
+    /// Taller than wide: the course's contents go under the video.
+    in-out property <bool> upright;
+    /// Left and right of a page's contents, together.
+    out property <length> margins: root.small ? 24px : 48px;
+
+    /// Kept clear of Android's status and navigation bars.
+    in-out property <length> inset-top;
+    in-out property <length> inset-bottom;
+    in-out property <length> inset-left;
+    in-out property <length> inset-right;
+    /// The on-screen keyboard's height, while it's up.
+    in-out property <length> keyboard;
+
+    /// The user lets the app read the device's storage (Android).
+    in property <bool> storage-granted: true;
+    callback ask-for-storage();
+    /// Show the licenses the app comes with (Android: they're inside the APK).
+    callback show-licenses();
+}

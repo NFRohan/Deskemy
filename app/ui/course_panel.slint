@@ -1,6 +1,7 @@
 // Course content panel (P) and the current section's resources (R), beside
 // the video as in the Tauri player.
 
+import { Device } from "device.slint";
 import { Playback, LectureRow, ResourceItem } from "player.slint";
 
 component Tab inherits Rectangle {
@@ -8,7 +9,7 @@ component Tab inherits Rectangle {
     in property <bool> selected;
     callback clicked;
 
-    height: 30px;
+    height: Device.touch ? 36px : 30px;
     width: label.preferred-width + 24px;
     border-radius: 6px;
     background: root.selected ? #ffffff1f : transparent;
@@ -29,7 +30,7 @@ component LectureItem inherits Rectangle {
     in property <LectureRow> lecture;
     callback clicked;
 
-    height: 34px;
+    height: Device.touch ? 46px : 34px;
     background: root.lecture.current ? #ffffff17 : touch.has-hover && root.lecture.playable ? #ffffff0d : transparent;
     opacity: root.lecture.playable ? 1 : 0.5;
 
@@ -81,6 +82,8 @@ component PanelTick inherits Rectangle {
         colorize: root.item.done ? #ffffffcc : tick.has-hover ? #ffffffb3 : #ffffff4d;
     }
     tick := TouchArea {
+        x: Device.touch ? -14px : 0px;
+        width: parent.width - 2 * self.x;
         mouse-cursor: pointer;
         clicked => { Playback.toggle-resource(root.item.id, !root.item.done); }
     }
@@ -91,7 +94,7 @@ component ResourceEntry inherits Rectangle {
     /// Under a lecture in the content tree: indented, with a tick there.
     in property <length> indent: 14px;
 
-    height: 34px;
+    height: Device.touch ? 46px : 34px;
     background: touch.has-hover ? #ffffff0d : transparent;
 
     // Below the row, so the tick above it gets its own clicks.
@@ -157,13 +160,13 @@ export component CoursePanel inherits Rectangle {
             alignment: stretch;
 
             Tab {
-                y: 9px;
+                y: (48px - self.height) / 2;
                 text: "Content";
                 selected: Playback.panel-tab == "content";
                 clicked => { Playback.panel-tab = "content"; }
             }
             Tab {
-                y: 9px;
+                y: (48px - self.height) / 2;
                 text: Playback.resources-count > 0 ? "Resources · " + Playback.resources-count : "Resources";
                 selected: Playback.panel-tab == "resources";
                 clicked => { Playback.panel-tab = "resources"; }
@@ -182,6 +185,10 @@ export component CoursePanel inherits Rectangle {
                     colorize: #ffffffcc;
                 }
                 close-touch := TouchArea {
+                    x: Device.touch ? -6px : 0px;
+                    y: self.x;
+                    width: parent.width - 2 * self.x;
+                    height: parent.height - 2 * self.y;
                     mouse-cursor: pointer;
                     clicked => { Playback.panel-open = false; }
                 }

@@ -43,6 +43,10 @@ pub fn is_pdf(path: &str) -> bool {
 /// a bundle's lib/ beside its bin/ (the AppImage). Not there, PDFs open in the
 /// system's PDF app.
 fn library() -> Option<PathBuf> {
+    // Android finds it by its name, in the APK.
+    if cfg!(target_os = "android") {
+        return Some("libpdfium.so".into());
+    }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let name = pdfium_render::prelude::Pdfium::pdfium_platform_library_name();
@@ -89,6 +93,12 @@ pub fn next_zoom(zoom: f32, direction: i32) -> f32 {
         d if d > 0 => ZOOMS.iter().copied().find(|z| *z > zoom + 0.001).unwrap_or(zoom),
         _ => ZOOMS.iter().rev().copied().find(|z| *z < zoom - 0.001).unwrap_or(zoom),
     }
+}
+
+/// How far down to scroll once the pages grow by `by`, for what's `y` down the
+/// view to stay there.
+fn pinched_top(top: f32, y: f32, by: f32) -> f32 {
+    ((top + y - PADDING) * by + PADDING - y).max(0.0)
 }
 
 /// Where a link on a page goes.
@@ -304,6 +314,15 @@ impl Viewer {
         let at = (top - PADDING).max(0.0) * new / old + PADDING;
         pdf.set_zoom(new);
         pdf.set_scroll_y(-(if top <= PADDING { top } else { at }));
+    }
+
+    /// Pinched to `zoom`: what's `y` down the view stays there.
+    pub fn zoom_to(&self, ui: &AppWindow, zoom: f32, y: f32) {
+        let pdf = ui.global::<Pdf>();
+        let old = pdf.get_zoom();
+        let new = zoom.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
+        pdf.set_zoom(new);
+        pdf.set_scroll_y(-pinched_top(-pdf.get_scroll_y(), y, new / old));
     }
 
     /// To the previous or next page's top.
@@ -786,6 +805,15 @@ mod tests {
         for no in ["file:///C:/x.exe", "C:\\x.exe", "javascript:alert(1)", "ms-settings:", "smb://host/x", "https:", "example.com"] {
             assert_eq!(web(no), None, "{no}");
         }
+    }
+
+    #[test]
+    fn a_pinch_keeps_its_spot() {
+        assert_eq!(pinched_top(0.0, 300.0, 1.0), 0.0);
+        // 976 px into the pages, 300 down the view: at twice the size it's
+        // 1952 in.
+        assert_eq!(pinched_top(700.0, 300.0, 2.0), 2.0 * (1000.0 - PADDING) + PADDING - 300.0);
+        assert_eq!(pinched_top(10.0, 300.0, 0.5), 0.0, "never above the first page");
     }
 
     #[test]

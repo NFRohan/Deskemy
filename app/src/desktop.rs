@@ -344,6 +344,11 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// Fullscreen on or off.
+pub fn set_fullscreen(ui: &AppWindow, on: bool) {
+    ui.window().set_fullscreen(on);
+}
+
 /// Show or hide the pointer over the window.
 pub fn set_cursor_visible(ui: &AppWindow, visible: bool) {
     use slint::winit_030::WinitWindowAccessor;

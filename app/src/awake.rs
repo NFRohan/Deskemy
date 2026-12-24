@@ -20,7 +20,10 @@ pub fn keep_awake(on: bool) {
 #[cfg(target_os = "linux")]
 pub use linux::keep_awake;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "android")]
+pub use crate::platform::keep_awake;
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 pub fn keep_awake(_on: bool) {}
 
 /// The desktop's idle inhibitor over D-Bus (org.freedesktop.ScreenSaver:

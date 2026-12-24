@@ -53,7 +53,7 @@ fn read_head(path: &Path, n: usize) -> Vec<u8> {
 }
 
 /// A video by its extension, and a `.ts` by its content too.
-pub(crate) fn is_video(path: &Path) -> bool {
+pub fn is_video(path: &Path) -> bool {
     classify(path) == FileKind::Video
         && (!path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ts")) || looks_like_mpeg_ts(&read_head(path, 189)))
 }
