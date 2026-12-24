@@ -1,0 +1,88 @@
+# Android
+
+Deskemy on tablets (and phones held sideways): the same Rust app and Slint UI
+as on the desktop, in an APK of its own from GitHub releases. No Play Store, no
+sync with the desktop app. Developed on the `android` branch and tested on a
+Xiaomi Pad 5 (Android 13).
+
+## How it's put together
+
+- **One crate.** `app/` is a library with a thin `main.rs`; Android loads it as
+  `libdeskemy_app.so` through NativeActivity. `src/desktop.rs` and
+  `src/android/` are the two sides of `platform::…`; everything else is shared.
+- **Java** (`app/android/java`): `DeskemyActivity` (what needs the activity:
+  permissions, floating window, bars, opening files), `PlaybackService` (the
+  media session and notification) and `FileProvider` (lending files to other
+  apps). Rust calls `call(op, arg)`; Java answers through `onEvent(name, value)`.
+  The Rust UI thread never waits on Java's UI thread: Java's lifecycle calls
+  wait on the Rust one.
+- **Video**: libmpv from mpv-android's release, rendering into Slint's OpenGL
+  context as on the desktop, decoding with `mediacodec`.
+- **UI**: `ui/device.slint` holds what the UI needs to know: `touch`, `android`,
+  `compact` (narrower than 900 px: the sidebar is icons only, the course panel
+  goes under the video), the system bars' insets and the keyboard's height.
+- **Files**: Android's folder picker gives no paths, and a course is played,
+  indexed and watched by its path. So the app asks for access to all files and
+  has a browser of its own (`src/files.rs`). It also shows folders that would
+  open in Explorer on Windows.
+- **Vendored**: `app/patches/i-slint-backend-android-activity` is Slint's Android
+  backend with three changes, each marked "Deskemy": mouse-wheel scrolling, the
+  window going away and coming back, and the back gesture.
+
+minSdk 30 (Android 11), targetSdk 35, arm64 only.
+
+## Building
+
+    app/scripts/get-android-libs.sh        # once: libmpv, PDFium
+    ANDROID_HOME=… app/scripts/build-apk.sh [--dev]
+
+`--dev` gives "Deskemy Dev" with an id of its own, beside a released copy, signed
+with a throwaway key. A release needs `ANDROID_KEYSTORE` and
+`ANDROID_KEYSTORE_PASSWORD`. **The release key can never be replaced**: Android
+only updates an app signed with the same one.
+
+The touch layout renders offscreen on a computer, like the other snapshots:
+`DESKEMY_SNAPSHOT_TOUCH=1` with `DESKEMY_SNAPSHOT_WIDTH`/`_HEIGHT` (the Pad 5 is
+1138×711, or 711×1138 upright).
+
+## Compared with the desktop app
+
+| Desktop | Android |
+| --- | --- |
+| Library, search, tracks, plans, stats, bookmarks, history | The same |
+| Add Folder, drag & drop | Add Folder, with the app's own browser; no drag & drop |
+| Player: resume, chapters, subtitles, audio tracks, speed, A–B loop, sleep timer | The same |
+| Keyboard shortcuts | Work with a keyboard; on touch, a tap shows the controls and a double tap skips 10 s |
+| Volume and mute in the player | The device's volume keys |
+| Mini player | Android's floating window |
+| Screen kept awake | The same |
+| – | Sound goes on with the screen off (Settings, "When I leave Deskemy"); media notification |
+| PDF viewer | The same, with pinch to zoom |
+| Other resources | Open in other apps; folders in the app's browser |
+| Paste a cover (Ctrl+V) | A Paste button |
+| Backup export and import | The same; a backup from a computer keeps its paths, so its courses need "Locate" |
+| Updates | Downloads the APK, checks its signature, and Android installs it |
+| Auto-rescan | While the app is open |
+
+## Releasing
+
+Not done yet. A release also needs `latest-android.json` (`version`, `url`,
+`signature`), kept apart from `latest.json`: desktop copies already out there
+refuse a manifest with a format they don't know, so an entry in it would stop
+their updates.
+
+## Checklist on a device
+
+- [ ] First run: permission asked for, given, and the browser goes on by itself
+- [ ] Import one course, several at once, and one from an SD card
+- [ ] Play, seek, speed, subtitles (two languages), chapters, audio tracks, 4:3 and 9:16
+- [ ] Fullscreen turns a wide video sideways; Back leaves it
+- [ ] Home: floating window; back to the app with the picture there
+- [ ] "Keep the sound": screen off and on; notification and headset buttons
+- [ ] A call or another player pauses it
+- [ ] PDF: scroll, pinch, links; opening other files and folders
+- [ ] Text fields stay above the keyboard
+- [ ] Back closes the topmost thing, and leaves the app only from the library
+- [ ] Turned both ways on every page, light and dark
+- [ ] Backup exported and imported (restarts itself)
+- [ ] Update from the previous release
