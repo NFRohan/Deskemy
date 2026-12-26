@@ -5,7 +5,8 @@ name: Android app
 
 on:
   push:
-    branches: [main]
+    # (The port's own branch, until it's in main.)
+    branches: [main, android]
     paths: ["app/**", "crates/**", ".github/workflows/android.yml"]
   pull_request:
     paths: ["app/**", "crates/**", ".github/workflows/android.yml"]
