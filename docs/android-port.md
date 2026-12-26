@@ -86,6 +86,7 @@ their updates.
 ## Checklist on a device
 
 - [ ] First run: permission asked for, given, and the browser goes on by itself
+- [ ] The folder browser in a folder of hundreds: its names at once, swipes that glide, both ends reached only by going there
 - [ ] Import one course, several at once, and one from an SD card
 - [ ] Play, seek, speed, subtitles (two languages), chapters, audio tracks, 4:3 and 9:16
 - [ ] A lecture opens fullscreen, sideways if it's wide; the rotate button; Back goes to the course

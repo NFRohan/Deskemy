@@ -13,11 +13,20 @@ use deskemy_core::scanner::is_video;
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::{Duration, Instant};
 
 /// The folders offered beside the storage itself, where courses tend to be.
 const SHORTCUTS: [&str; 3] = ["Download", "Movies", "Documents"];
 /// What a new backup is called.
 const BACKUP: &str = "deskemy-backup";
+/// How often the details found so far are shown.
+const DETAILS_EVERY: Duration = Duration::from_millis(150);
+/// A detail still being looked up: blank, but with a line's height, so the
+/// name above it stays put when it comes.
+const LOOKING: &str = " ";
+/// Counts the folders shown, for the details of one that's been left to stop.
+static VISIT: AtomicI32 = AtomicI32::new(0);
 
 /// Something to show in a folder.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,9 +112,19 @@ fn folder_detail(dir: &Path) -> String {
     if parts.is_empty() { "Empty".into() } else { parts.join(" · ") }
 }
 
+/// An entry's second line: what's in a folder, or a file's size.
+fn detail(entry: &Entry) -> String {
+    if entry.folder {
+        folder_detail(&entry.path)
+    } else {
+        std::fs::metadata(&entry.path).map(|m| crate::settings::bytes(m.len())).unwrap_or_default()
+    }
+}
+
 /// A folder's contents: folders first, each in natural order, hidden ones
 /// left out. Files that can't be chosen are listed (they show one is in the
-/// right place) but not active.
+/// right place) but not active. Names only, which takes a moment even for a
+/// thousand; `detail` looks into each.
 fn list(dir: &Path, ask: Option<Ask>) -> std::io::Result<Vec<Entry>> {
     let mut entries: Vec<Entry> = std::fs::read_dir(dir)?
         .flatten()
@@ -115,9 +134,9 @@ fn list(dir: &Path, ask: Option<Ask>) -> std::io::Result<Vec<Entry>> {
                 return None;
             }
             let path = entry.path();
+            let kind = entry.file_type().ok()?;
             // Through a link too.
-            let meta = std::fs::metadata(&path).ok()?;
-            let folder = meta.is_dir();
+            let folder = if kind.is_symlink() { std::fs::metadata(&path).ok()?.is_dir() } else { kind.is_dir() };
             let active = folder
                 || match ask {
                     None => true,
@@ -125,8 +144,7 @@ fn list(dir: &Path, ask: Option<Ask>) -> std::io::Result<Vec<Entry>> {
                     Some(Ask::Image) => extension_in(&path, &IMAGES),
                     Some(Ask::Backup) => extension_in(&path, &["zip"]),
                 };
-            let detail = if folder { folder_detail(&path) } else { crate::settings::bytes(meta.len()) };
-            Some(Entry { path, name, detail, folder, storage: false, active })
+            Some(Entry { path, name, detail: LOOKING.into(), folder, storage: false, active })
         })
         .collect();
     entries.sort_by_cached_key(|e| (!e.folder, !e.active, natural(&e.name)));
@@ -268,14 +286,34 @@ fn show(ui: &AppWindow) {
     files.set_error("".into());
     files.set_loading(true);
     set_entries(ui, Vec::new());
-    // Counting what's in a hundred folders takes a moment on an SD card.
+    let visit = VISIT.fetch_add(1, Ordering::Relaxed) + 1;
+    files.set_visit(visit);
     let (weak, dir) = (ui.as_weak(), at.clone());
     std::thread::spawn(move || {
-        let found = match &dir {
-            Some(dir) => list(dir, ask),
-            None => Ok(places(&volumes)),
+        let tell = |found| {
+            let dir = dir.clone();
+            let _ = weak.upgrade_in_event_loop(move |ui| listed(&ui, dir, found));
         };
-        let _ = weak.upgrade_in_event_loop(move |ui| listed(&ui, dir, found));
+        let mut entries = match dir.as_deref().map(|dir| list(dir, ask)) {
+            Some(Ok(entries)) => entries,
+            Some(Err(e)) => return tell(Err(e)),
+            None => return tell(Ok(places(&volumes))),
+        };
+        // The names first. Looking into hundreds of folders takes seconds:
+        // that follows, from the top.
+        tell(Ok(entries.clone()));
+        let mut told = Instant::now();
+        for i in 0..entries.len() {
+            if VISIT.load(Ordering::Relaxed) != visit {
+                return;
+            }
+            entries[i].detail = detail(&entries[i]);
+            if told.elapsed() > DETAILS_EVERY {
+                tell(Ok(entries.clone()));
+                told = Instant::now();
+            }
+        }
+        tell(Ok(entries));
     });
 }
 
@@ -326,6 +364,7 @@ fn go(ui: &AppWindow, at: Option<PathBuf>) {
 /// Close with an answer.
 fn finish(ui: &AppWindow, picked: Picked<PathBuf>) {
     ui.global::<Files>().set_open(false);
+    VISIT.fetch_add(1, Ordering::Relaxed);
     let Some(browser) = OPEN.take() else { return };
     if let (Picked::Chosen(_), Some(at)) = (&picked, &browser.at) {
         // A course's folder: its neighbours are likely next.
@@ -402,7 +441,11 @@ pub fn sample(ui: &AppWindow, dir: &Path) {
     let volumes = vec![(root, "Internal shared storage".to_string())];
     LAST.set(Some(dir.to_path_buf()));
     open(ui, Ask::Folder, "Add a course folder", volumes, Box::new(|_, _| {}));
-    listed(ui, Some(dir.to_path_buf()), list(dir, Some(Ask::Folder)));
+    let found = list(dir, Some(Ask::Folder)).map(|mut entries| {
+        entries.iter_mut().for_each(|e| e.detail = detail(e));
+        entries
+    });
+    listed(ui, Some(dir.to_path_buf()), found);
 }
 
 #[cfg(test)]
@@ -441,8 +484,10 @@ mod tests {
             names(&entries),
             [("Course 2", true), ("Course 10", true), ("backup.zip", false), ("cover.PNG", false)]
         );
-        assert_eq!(entries[0].detail, "2 videos · 1 file");
-        assert_eq!(entries[1].detail, "1 folder");
+        assert!(entries.iter().all(|e| e.detail == LOOKING), "names first");
+        assert_eq!(detail(&entries[0]), "2 videos · 1 file");
+        assert_eq!(detail(&entries[1]), "1 folder");
+        assert_eq!(detail(&entries[2]), "1 B");
         assert_eq!(folder_detail(&tmp.path().join("Movies")), "Empty");
         std::fs::write(tmp.path().join("Movies/app.ts"), b"let x = 1;").unwrap();
         assert_eq!(folder_detail(&tmp.path().join("Movies")), "1 file", "TypeScript, not a video");

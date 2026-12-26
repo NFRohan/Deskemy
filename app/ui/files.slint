@@ -24,6 +24,8 @@ export global Files {
     /// The storage's name and the folders down to this one.
     in property <[string]> crumbs;
     in property <[FileEntry]> entries;
+    /// Counts the folders shown: each starts at its top.
+    in property <int> visit;
     in property <bool> loading;
     in property <string> error;
     /// The button's words, and whether this folder can be chosen; "" where a
@@ -44,7 +46,6 @@ component EntryRow inherits Rectangle {
     in property <FileEntry> entry;
     callback clicked;
 
-    height: 56px;
     border-radius: 8px;
     background: touch.pressed ? Theme.surface-container-highest
         : touch.has-hover ? Theme.surface-container-high : transparent;
@@ -203,15 +204,24 @@ export component FilesDialog inherits Rectangle {
                     clip: true;
 
                     if Device.storage-granted: list := Flickable {
-                        // (No `in` a ListView: rows of one height, few enough.)
-                        content-height: rows.preferred-height;
-                        rows := VerticalLayout {
-                            alignment: start;
-                            padding: 6px;
-                            for entry[i] in Files.entries: EntryRow {
-                                entry: entry;
-                                clicked => { Files.enter(i); }
-                            }
+                        // Only the rows in view exist, however long the folder: one
+                        // that scrolls out at one end comes back in at the other.
+                        property <length> row-height: 56px;
+                        property <length> pad: 6px;
+                        property <int> count: Files.entries.length;
+                        property <int> rows: min(self.count, ceil(self.height / self.row-height) + 1);
+                        property <int> first: clamp(floor((-self.content-y - self.pad) / self.row-height), 0, self.count - self.rows);
+                        property <int> visit: Files.visit;
+                        changed visit => { self.content-y = 0px; }
+                        content-height: self.count * self.row-height + 2 * self.pad;
+                        for n in list.rows: EntryRow {
+                            property <int> i: list.first + mod(n - list.first, list.rows);
+                            x: list.pad;
+                            y: list.pad + self.i * list.row-height;
+                            width: list.width - 2 * list.pad;
+                            height: list.row-height;
+                            entry: Files.entries[self.i];
+                            clicked => { Files.enter(self.i); }
                         }
                     }
                     if Device.storage-granted && Files.entries.length == 0: Text {
