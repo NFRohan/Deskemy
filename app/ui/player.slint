@@ -561,6 +561,8 @@ export component PlayerOverlay inherits Rectangle {
     /// A phone held upright, or on its side beside the course's contents: not
     /// every button fits.
     property <bool> tight: Device.touch && root.width < 600px;
+    /// A phone held upright, the course's contents under the video.
+    property <bool> low: Device.touch && root.height < 300px;
     in-out property <bool> controls-shown: true;
     // Never auto-hide mid-drag or with a menu open; nor, while the pointer is
     // in the window, when paused or while it rests on the controls. Once it
@@ -598,6 +600,14 @@ export component PlayerOverlay inherits Rectangle {
         return floor(t / 3600) > 0
             ? floor(t / 3600) + ":" + pad(mod(floor(t / 60), 60)) + ":" + pad(mod(floor(t), 60))
             : floor(t / 60) + ":" + pad(mod(floor(t), 60));
+    }
+    // Touch: paused by leaving the app, a call or a headset, there's a play
+    // button to come back to.
+    property <bool> paused: Playback.paused;
+    changed paused => {
+        if Device.touch && root.paused {
+            root.wake();
+        }
     }
     function wake() {
         root.controls-shown = true;
@@ -676,7 +686,7 @@ export component PlayerOverlay inherits Rectangle {
             Playback.close-bookmark();
         } else if Playback.open-menu != "" {
             Playback.open-menu = "";
-        } else if Playback.fullscreen {
+        } else if Playback.fullscreen && !Device.android {
             Playback.toggle-fullscreen();
         } else {
             Playback.back();
@@ -916,10 +926,10 @@ export component PlayerOverlay inherits Rectangle {
             }
             if Playback.fullscreen: HorizontalLayout {
                 y: 0;
-                height: 72px;
-                padding-left: 16px;
+                height: root.low ? 48px : 72px;
+                padding-left: root.low ? 4px : 16px;
                 padding-right: 20px;
-                padding-top: 12px;
+                padding-top: root.low ? 4px : 12px;
                 spacing: 12px;
 
                 VerticalLayout {
@@ -968,9 +978,9 @@ export component PlayerOverlay inherits Rectangle {
             if Device.touch && Playback.open-menu == "": HorizontalLayout {
                 x: (parent.width - self.width) / 2;
                 // (Clear of the bar below, where the picture is low.)
-                y: max(0px, min((parent.height - self.height) / 2, parent.height - root.inset - 126px - self.height));
+                y: max(root.low ? 40px : 0px, min((parent.height - self.height) / 2, parent.height - root.inset - 126px - self.height));
                 width: self.preferred-width;
-                height: 84px;
+                height: root.low ? 60px : 84px;
                 spacing: root.tight ? 14px : 36px;
                 if root.tight: BigButton {
                     size: 44px;
@@ -988,7 +998,7 @@ export component PlayerOverlay inherits Rectangle {
                     }
                 }
                 BigButton {
-                    size: 84px;
+                    size: root.low ? 60px : 84px;
                     icon: Playback.paused ? @image-url("icons/m-play-arrow.svg") : @image-url("icons/m-pause.svg");
                     label: Playback.paused ? "Play" : "Pause";
                     clicked => {
@@ -1322,7 +1332,14 @@ export component PlayerOverlay inherits Rectangle {
                         icon: @image-url("icons/m-picture-in-picture.svg");
                         clicked => { Playback.toggle-mini(); }
                     }
-                    IconButton {
+                    // (Always fullscreen on Android: it turns the screen.)
+                    if Device.android: IconButton {
+                        icon: @image-url("icons/m-screen-rotation.svg");
+                        accessible-role: button;
+                        accessible-label: Device.upright ? "Turn sideways" : "Turn upright";
+                        clicked => { Playback.toggle-fullscreen(); }
+                    }
+                    if !Device.android: IconButton {
                         icon: Playback.fullscreen ? @image-url("icons/m-fullscreen-exit.svg") : @image-url("icons/m-fullscreen.svg");
                         clicked => { Playback.toggle-fullscreen(); }
                     }

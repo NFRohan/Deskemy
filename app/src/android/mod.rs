@@ -199,6 +199,8 @@ fn on_event(ui: &AppWindow, name: &str, value: &str) {
                 playback.invoke_raise_subtitles(0);
             }
         }
+        // Closed with its x, not opened up again: that's done with it.
+        ("pip-closed", _) => playback.invoke_pause(),
         ("fetch", (received, total)) => crate::updates::on_progress(ui, received, total),
         _ => {}
     }
@@ -213,6 +215,14 @@ struct Running {
 
 thread_local! {
     static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
+    /// Left without background play: nothing of the lecture stays in the
+    /// notifications.
+    static AWAY: Cell<bool> = const { Cell::new(false) };
+    /// The player as chosen with its rotate button: upright, though the video
+    /// is wide.
+    static UPRIGHT: Cell<bool> = const { Cell::new(false) };
+    /// What Android was last told of the screen (see `fit_screen`).
+    static SCREEN: Cell<&'static str> = const { Cell::new("0") };
 }
 
 fn on_lifecycle(event: &MainEvent<'_>) {
@@ -221,16 +231,18 @@ fn on_lifecycle(event: &MainEvent<'_>) {
     match event {
         // Android may end the app any time from here on, without a word.
         MainEvent::Pause => session.save_now(),
-        // Out of sight altogether: also the floating window closed, or the
-        // screen off.
+        // Out of sight altogether: the screen off, or another app where the
+        // floating window couldn't open.
         MainEvent::Stop => {
             session.save_now();
-            if settings::lock(&config).on_leave != "audio" {
+            if !settings::lock(&config).background_play {
+                AWAY.set(true);
                 if let Some(ui) = ui.upgrade() {
                     ui.global::<Playback>().invoke_pause();
                 }
             }
         }
+        MainEvent::Start => AWAY.set(false),
         MainEvent::Resume { .. } => {
             if let Some(ui) = ui.upgrade() {
                 library::came_back(&ui);
@@ -252,7 +264,46 @@ pub fn wire(ui: &AppWindow, session: &Arc<session::Session>, config: &Config) {
             Err(e) => tracing::warn!(error = %e, "licenses"),
         }
     });
+    // The player always has the whole screen here: there's no window for it to
+    // be in, and a bar at the top would only take room.
+    let playback = ui.global::<Playback>();
+    playback.set_fullscreen(true);
+    let weak = ui.as_weak();
+    playback.on_toggle_fullscreen(move || {
+        if let Some(ui) = weak.upgrade() {
+            UPRIGHT.set(!UPRIGHT.get());
+            fit_screen(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.global::<Device>().on_player_shown(move || {
+        if let Some(ui) = weak.upgrade() {
+            fit_screen(&ui);
+        }
+    });
     watch_player(ui, config);
+}
+
+/// The screen as what's on it wants it: the player without Android's bars, and
+/// sideways for a wide video unless it was turned upright.
+fn fit_screen(ui: &AppWindow) {
+    // The floating window has a shape of its own.
+    if ui.global::<Playback>().get_mini() {
+        return;
+    }
+    let want = if !ui.get_playing() || ui.global::<Pdf>().get_open() {
+        "0"
+    } else if crate::mini::video_aspect() <= 1.0 {
+        "1"
+    } else if UPRIGHT.get() {
+        "1 portrait"
+    } else {
+        "1 landscape"
+    };
+    if SCREEN.replace(want) != want {
+        ui.window().set_fullscreen(want != "0");
+        tell("fullscreen", want);
+    }
 }
 
 /// Keep Android told what's playing: for the notification and the lock
@@ -275,9 +326,15 @@ fn watch_player(ui: &AppWindow, config: &Config) {
             tell("light-bars", &format!("{}{}", bars.0 as i32, bars.1 as i32));
         }
 
+        // (The video's shape is known a moment after it opens.)
+        fit_screen(&ui);
+
         let playback = ui.global::<Playback>();
         let playing = ui.get_playing();
-        let auto = playing && !playback.get_paused() && settings::lock(&config).on_leave == "mini";
+        let auto = playing
+            && !playback.get_paused()
+            && !ui.global::<Pdf>().get_open()
+            && settings::lock(&config).background_play;
         let scale = ui.window().scale_factor();
         let aspect = crate::mini::video_aspect();
         // The picture itself, without the bars beside or above it.
@@ -297,7 +354,7 @@ fn watch_player(ui: &AppWindow, config: &Config) {
             }
         }
 
-        let state = if playing && playback.get_duration() > 0.0 {
+        let state = if playing && playback.get_duration() > 0.0 && !AWAY.get() {
             let one_line = |s: slint::SharedString| s.replace('\n', " ");
             format!(
                 "\n{:.0}\n{}\n{}\n{}\n{}\n{}",
@@ -351,8 +408,7 @@ fn go_back(ui: &AppWindow, back: &Back) {
         let playback = ui.global::<Playback>();
         match playback.get_open_menu().as_str() {
             "bookmark" => playback.invoke_close_bookmark(),
-            "" if playback.get_panel_open() && ui.global::<Device>().get_compact() => playback.set_panel_open(false),
-            "" if playback.get_fullscreen() => playback.invoke_toggle_fullscreen(),
+            "" if playback.get_panel_open() => playback.set_panel_open(false),
             "" => playback.invoke_back(),
             _ => playback.set_open_menu("".into()),
         }
@@ -409,13 +465,8 @@ pub fn keep_awake(on: bool) {
     tell("awake", if on { "1" } else { "0" });
 }
 
-/// Fullscreen: Android's bars away, and a tablet held upright turned for a
-/// wide video.
-pub fn set_fullscreen(ui: &AppWindow, on: bool) {
-    ui.window().set_fullscreen(on);
-    let wide = on && crate::mini::video_aspect() > 1.0;
-    tell("fullscreen", if wide { "1 landscape" } else if on { "1" } else { "0" });
-}
+/// (Decided by `fit_screen`.)
+pub fn set_fullscreen(_: &AppWindow, _: bool) {}
 
 /// A mouse's pointer stays: it's rare here, and Android's own.
 pub fn set_cursor_visible(_: &AppWindow, _: bool) {}

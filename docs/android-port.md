@@ -67,7 +67,8 @@ The touch layout renders offscreen on a computer, like the other snapshots:
 | Volume and mute in the player | The device's volume keys |
 | Mini player | Android's floating window |
 | Screen kept awake | The same |
-| – | Sound goes on with the screen off (Settings, "When I leave Deskemy"); media notification |
+| – | Background play (Settings): a floating window over other apps, the sound alone with the screen off; media notification. Off, leaving pauses |
+| Player in a window or fullscreen | Always fullscreen, sideways for a wide video; a button turns it upright, with the course's contents under the video |
 | PDF viewer | The same, with pinch to zoom |
 | Other resources | Open in other apps; folders in the app's browser |
 | Paste a cover (Ctrl+V) | A Paste button |
@@ -87,11 +88,11 @@ their updates.
 - [ ] First run: permission asked for, given, and the browser goes on by itself
 - [ ] Import one course, several at once, and one from an SD card
 - [ ] Play, seek, speed, subtitles (two languages), chapters, audio tracks, 4:3 and 9:16
-- [ ] Fullscreen turns a wide video sideways; Back leaves it
-- [ ] Home: floating window; back to the app with the picture there
-- [ ] "Keep the sound": screen off and on; notification and headset buttons
+- [ ] A lecture opens fullscreen, sideways if it's wide; the rotate button; Back goes to the course
+- [ ] Background play on: Home gives the floating window, closing it pauses, back to the app with the picture there; screen off keeps the sound; notification and headset buttons
+- [ ] Background play off: Home and screen off pause it, no window, no notification
 - [ ] A call or another player pauses it
-- [ ] PDF: scroll, pinch, links; opening other files and folders
+- [ ] PDF: scroll, pinch (in, out and moving both fingers: the spot stays under them), double tap, links; opening other files and folders
 - [ ] Text fields stay above the keyboard
 - [ ] Back closes the topmost thing, and leaves the app only from the library
 - [ ] Turned both ways on every page, light and dark

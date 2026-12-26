@@ -29,4 +29,6 @@ export global Device {
     callback ask-for-storage();
     /// Show the licenses the app comes with (Android: they're inside the APK).
     callback show-licenses();
+    /// The player opened or closed, or a PDF over it (Android turns the screen).
+    callback player-shown();
 }

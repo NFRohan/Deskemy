@@ -42,10 +42,9 @@ pub struct AppConfig {
     pub mini_return_here: bool,
     /// The library leaves finished courses out (but under "Finished").
     pub hide_finished: bool,
-    /// Android: what a playing lecture does when the app leaves the screen.
-    /// "mini" goes on in a floating window, "audio" goes on unseen (the
-    /// screen off too), "pause" stops.
-    pub on_leave: String,
+    /// Android: a playing lecture goes on when the app leaves the screen: in a
+    /// floating window over other apps, its sound alone with the screen off.
+    pub background_play: bool,
     /// Last library root the user registered (convenience).
     pub last_root: Option<String>,
     /// Where the mini player last sat: [x, y, width, height] in physical
@@ -68,7 +67,7 @@ impl Default for AppConfig {
             resources_lead_secs: 0,
             mini_return_here: true,
             hide_finished: false,
-            on_leave: "mini".to_string(),
+            background_play: true,
             last_root: None,
             mini_player: None,
         }

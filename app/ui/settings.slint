@@ -29,10 +29,8 @@ export global Prefs {
     in-out property <string> lead;
     in property <string> lead-label;
     in property <bool> mini-return-here;
-    /// What a playing lecture does when the app leaves the screen (Android).
-    in property <[SelectOption]> leaving;
-    in-out property <string> on-leave;
-    in property <string> on-leave-label;
+    /// A lecture goes on when the app leaves the screen (Android).
+    in property <bool> background-play;
 
     callback set(string, string);
 
@@ -406,14 +404,13 @@ export component SettingsPage inherits Flickable {
                     }
                     if !Device.android: Divider { }
                     if Device.android: Row {
-                        title: "When I leave Deskemy";
-                        description: "What a playing lecture does when you go to another app. With Keep the sound it also plays on with the screen off.";
-                        text-width: root.text-width;
-                        Select {
-                            options: Prefs.leaving;
-                            value <=> Prefs.on-leave;
-                            label: Prefs.on-leave-label;
-                            changed => { Prefs.set("on-leave", self.value); }
+                        title: "Background play";
+                        description: "A lecture keeps playing when you leave: in a small window over other apps, and just the sound with the screen off. Off, it pauses.";
+                        text-width: root.switch-width;
+                        Switch {
+                            label: "Background play";
+                            checked: Prefs.background-play;
+                            toggled => { Prefs.set("background-play", Prefs.background-play ? "false" : "true"); }
                         }
                     }
                     if Device.android: Divider { }

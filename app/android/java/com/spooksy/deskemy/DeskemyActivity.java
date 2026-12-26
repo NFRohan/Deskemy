@@ -22,6 +22,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.Settings;
@@ -79,6 +80,7 @@ public final class DeskemyActivity extends NativeActivity {
     private boolean fullscreen;
     private AudioFocusRequest focus;
     private boolean pausedForFocus;
+    private boolean stopped;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
@@ -136,6 +138,18 @@ public final class DeskemyActivity extends NativeActivity {
     }
 
     @Override
+    protected void onStart() {
+        stopped = false;
+        super.onStart();
+    }
+
+    @Override
+    protected void onStop() {
+        stopped = true;
+        super.onStop();
+    }
+
+    @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
         // From 31 Android does this itself (setAutoEnterEnabled), more smoothly.
@@ -148,6 +162,10 @@ public final class DeskemyActivity extends NativeActivity {
     public void onPictureInPictureModeChanged(boolean in, Configuration config) {
         super.onPictureInPictureModeChanged(in, config);
         event("pip", in ? "1" : "0");
+        // Stopped already, with the screen on: closed, not opened up again.
+        if (!in && stopped && getSystemService(PowerManager.class).isInteractive()) {
+            event("pip-closed", "");
+        }
     }
 
     @Override
@@ -270,11 +288,12 @@ public final class DeskemyActivity extends NativeActivity {
                 });
                 return "";
             case "fullscreen":
-                // "1 landscape" turns a tablet held upright, for a wide video.
+                // "1 landscape" and "1 portrait" turn it, however it's held.
                 runOnUiThread(() -> {
                     fullscreen = arg.startsWith("1");
                     setRequestedOrientation(arg.endsWith("landscape")
                             ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            : arg.endsWith("portrait") ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                             : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                     applyBars();
                 });

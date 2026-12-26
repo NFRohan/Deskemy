@@ -72,7 +72,8 @@ pub fn sample_playback(ui: &crate::AppWindow, menu: &str, db: &crate::session::D
         ui.set_video_frame(slint::Image::from_rgba8(frame));
     }
     // "fullscreen": the player as it looks fullscreen (header over the picture).
-    playback.set_fullscreen(menu == "fullscreen");
+    // (Always so on Android.)
+    playback.set_fullscreen(menu == "fullscreen" || ui.global::<crate::Device>().get_android());
     // Playback info as it looks for a typical course lecture.
     let line = |label, value: &str| (label, value.to_string());
     let groups: crate::stats::Groups = vec![

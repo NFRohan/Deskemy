@@ -728,7 +728,8 @@ fn wire_controls(ui: &AppWindow, session: &Arc<Session>, mpv: &Arc<Mpv>, seeks: 
             // The pages always show the pointer, however the player left it.
             crate::platform::set_cursor_visible(&ui, true);
             crate::platform::set_fullscreen(&ui, false);
-            ui.global::<Playback>().set_fullscreen(false);
+            // (On Android it's always fullscreen.)
+            ui.global::<Playback>().set_fullscreen(cfg!(target_os = "android"));
             // Nothing left open for the next lecture played.
             ui.global::<Playback>().set_open_menu("".into());
             ui.set_playing(false);

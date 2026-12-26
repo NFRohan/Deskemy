@@ -68,6 +68,14 @@ export component AppWindow inherits Window {
     // than the Tauri app's did.
     default-font-weight: 500;
 
+    // The player with the whole screen: Android's bars are away.
+    property <bool> bare: (root.playing && Playback.fullscreen && !Pdf.open) || Playback.mini;
+    property <bool> player-shows: root.playing && !Pdf.open;
+    changed player-shows => {
+        if Device.android {
+            Device.player-shown();
+        }
+    }
     DeviceLink {
         width: 0px;
         height: 0px;
@@ -75,10 +83,10 @@ export component AppWindow inherits Window {
         small: Device.touch && root.width < 600px;
         upright: Device.touch && root.height > root.width;
         // In fullscreen and the floating window the bars are away.
-        top: Playback.fullscreen || Playback.mini ? 0px : root.safe-area-insets.top;
-        bottom: Playback.fullscreen || Playback.mini ? 0px : root.safe-area-insets.bottom;
-        left: Playback.fullscreen || Playback.mini ? 0px : root.safe-area-insets.left;
-        right: Playback.fullscreen || Playback.mini ? 0px : root.safe-area-insets.right;
+        top: root.bare ? 0px : root.safe-area-insets.top;
+        bottom: root.bare ? 0px : root.safe-area-insets.bottom;
+        left: root.bare ? 0px : root.safe-area-insets.left;
+        right: root.bare ? 0px : root.safe-area-insets.right;
         keyboard: root.virtual-keyboard-size.height;
     }
 

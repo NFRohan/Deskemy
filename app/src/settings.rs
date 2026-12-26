@@ -33,9 +33,6 @@ pub const GOALS: [i64; 6] = [15, 30, 45, 60, 90, 120];
 /// How early a lecture's resources are offered, in seconds before its end.
 pub const LEADS: [u32; 4] = [0, 10, 30, 60];
 
-/// What a playing lecture does when the app leaves the screen (Android).
-pub const LEAVING: [(&str, &str); 3] = [("mini", "Floating window"), ("audio", "Keep the sound"), ("pause", "Pause")];
-
 /// "1.25×".
 pub fn speed_label(speed: f64) -> String {
     format!("{speed}×")
@@ -80,7 +77,7 @@ pub fn apply(config: &mut AppConfig, key: &str, value: &str) -> bool {
         },
         "mini-return-here" => config.mini_return_here = on,
         "hide-finished" => config.hide_finished = on,
-        "on-leave" if LEAVING.iter().any(|(v, _)| *v == value) => config.on_leave = value.to_string(),
+        "background-play" => config.background_play = on,
         _ => return false,
     }
     true
@@ -334,7 +331,6 @@ impl SettingsPage {
         prefs.set_themes(options(THEMES.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()));
         prefs.set_speeds(options(SPEEDS.iter().map(|s| (s.to_string(), speed_label(*s))).collect()));
         prefs.set_goals(options(GOALS.iter().map(|m| (m.to_string(), goal_label(*m))).collect()));
-        prefs.set_leaving(options(LEAVING.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()));
         prefs.set_leads(options(LEADS.iter().map(|s| (s.to_string(), lead_label(*s))).collect()));
 
         prefs.set_theme(c.theme.clone().into());
@@ -353,8 +349,7 @@ impl SettingsPage {
         prefs.set_lead(c.resources_lead_secs.to_string().into());
         prefs.set_lead_label(lead_label(c.resources_lead_secs).into());
         prefs.set_mini_return_here(c.mini_return_here);
-        prefs.set_on_leave(c.on_leave.clone().into());
-        prefs.set_on_leave_label(LEAVING.iter().find(|(v, _)| *v == c.on_leave).map_or(LEAVING[0].1, |(_, l)| *l).into());
+        prefs.set_background_play(c.background_play);
         ui.global::<crate::Library>().set_hide_finished(c.hide_finished);
     }
 
@@ -408,10 +403,9 @@ mod tests {
         assert_eq!(c.resources_lead_secs, 0, "at the end by default");
         assert!(apply(&mut c, "resources-lead", "30"));
         assert_eq!(c.resources_lead_secs, 30);
-        assert_eq!(c.on_leave, "mini", "goes on in a floating window by default");
-        assert!(apply(&mut c, "on-leave", "audio"));
-        assert_eq!(c.on_leave, "audio");
-        assert!(!apply(&mut c, "on-leave", "explode"));
+        assert!(c.background_play, "on by default");
+        assert!(apply(&mut c, "background-play", "false"));
+        assert!(!c.background_play);
         assert_eq!(
             (c.theme.as_str(), c.default_speed, c.daily_goal_minutes, c.autoplay_next, c.autohide_controls),
             ("system", 1.25, 45, false, true)
