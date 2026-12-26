@@ -38,8 +38,19 @@ minSdk 30 (Android 11), targetSdk 35, arm64 only.
 
 `--dev` gives "Deskemy Dev" with an id of its own, beside a released copy, signed
 with a throwaway key. A release needs `ANDROID_KEYSTORE` and
-`ANDROID_KEYSTORE_PASSWORD`. **The release key can never be replaced**: Android
-only updates an app signed with the same one.
+`ANDROID_KEYSTORE_PASSWORD`: `keys/deskemy-android.p12` and the password in
+`keys/deskemy-android.pass`, on the release machine and in its backups, never in
+git. **The release key can never be replaced**: Android only updates an app
+signed with the same one. The script checks that a release has its certificate
+(SHA-256 `4229bc12…5d339578`).
+
+## License
+
+Deskemy's own code is MIT, as elsewhere. The APK as a whole is under the
+**GPL, version 3 or later**: the FFmpeg in it is built that way, and Slint is
+used under its GPL option. The licenses are in the APK (Settings, Licenses);
+`app/android/licenses/README-android.txt` says what's in it and where its source
+is. A release's notes say so too.
 
 The touch layout renders offscreen on a computer, like the other snapshots:
 `DESKEMY_SNAPSHOT_TOUCH=1` with `DESKEMY_SNAPSHOT_WIDTH`/`_HEIGHT` (the Pad 5 is

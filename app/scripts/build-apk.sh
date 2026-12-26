@@ -11,7 +11,8 @@
 # "Deskemy Dev" with an id of its own, beside a released copy.
 #
 # Signing: ANDROID_KEYSTORE (a path) with ANDROID_KEYSTORE_PASSWORD signs a
-# release. Without them the APK is signed with a throwaway debug key: fine to
+# release, only with the release key (its certificate is checked below).
+# Without them the APK is signed with a throwaway debug key: fine to
 # test, but it can't update a released copy.
 set -euo pipefail
 
@@ -121,4 +122,15 @@ name="Deskemy_${version}_android-arm64"
 "$tools/apksigner$bat" sign --ks "$keystore" --ks-pass env:KS_PASS --ks-key-alias $alias \
   --out "$(native "$packages/$name.apk")" "$(native "$work/aligned.apk")"
 rm -f "$packages/$name.apk.idsig"
+# Android takes an update only from the key the installed copy came from: a
+# release signed with any other would strand everyone who has it.
+release_cert=4229bc122b460194fc3d6dabef7231aa04e06bc7adaa5f7b169af0c75d339578
+if [ -n "${ANDROID_KEYSTORE:-}" ]; then
+  certs="$("$tools/apksigner$bat" verify --print-certs "$(native "$packages/$name.apk")" 2> /dev/null || true)"
+  if [[ "$certs" != *"$release_cert"* ]]; then
+    rm -f "$packages/$name.apk"
+    echo "not signed with the release key: no APK"
+    exit 1
+  fi
+fi
 echo "$name.apk: $(($(wc -c < "$packages/$name.apk") / 1048576)) MB, version code $code"
