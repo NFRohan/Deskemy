@@ -291,9 +291,28 @@ impl AndroidWindowAdapter {
     fn process_inputs(&self) -> Result<(), PlatformError> {
         let mut iter =
             self.app.input_events_iter().map_err(|e| PlatformError::Other(e.to_string()))?;
+        // Deskemy: where each finger moved to, not dispatched yet. A slow frame
+        // leaves several moves waiting; dispatched one by one they'd come within
+        // a millisecond, and a Flickable, which takes its speed from the time
+        // between them, would fling to the very end. Only where they lead counts.
+        let moves = RefCell::new(Vec::<(i32, i_slint_core::lengths::LogicalPoint)>::new());
+        let dispatch_moves = || {
+            for (id, position) in moves.take() {
+                self.window.dispatch_event(WindowEvent::internal(InternalEvent::Touch {
+                    id,
+                    position,
+                    phase: TouchPhase::Moved,
+                }));
+            }
+        };
         loop {
             let mut result = Ok(());
-            let read_input = iter.next(|event| match event {
+            let read_input = iter.next(|event| {
+                // Deskemy: whatever else happened came after the moves.
+                if !matches!(event, InputEvent::MotionEvent(e) if e.action() == MotionAction::Move) {
+                    dispatch_moves();
+                }
+                match event {
                 // Deskemy: see `set_back_handler`.
                 InputEvent::KeyEvent(key_event)
                     if key_event.key_code() == Keycode::Back
@@ -403,14 +422,13 @@ impl AndroidWindowAdapter {
                             }
                             drop(lp);
 
+                            let mut moves = moves.borrow_mut();
                             for p in motion_event.pointers() {
-                                self.window.dispatch_event(WindowEvent::internal(
-                                    InternalEvent::Touch {
-                                        id: p.pointer_id(),
-                                        position: touch_pos(&p),
-                                        phase: TouchPhase::Moved,
-                                    },
-                                ));
+                                let (id, position) = (p.pointer_id(), touch_pos(&p));
+                                match moves.iter_mut().find(|(i, _)| *i == id) {
+                                    Some(m) => m.1 = position,
+                                    None => moves.push((id, position)),
+                                }
                             }
                             InputStatus::Handled
                         }
@@ -524,11 +542,13 @@ impl AndroidWindowAdapter {
                     InputStatus::Handled
                 }
                 _ => InputStatus::Unhandled,
+                }
             });
 
             result?;
 
             if !read_input {
+                dispatch_moves();
                 return Ok(());
             }
         }

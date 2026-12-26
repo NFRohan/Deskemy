@@ -7,7 +7,9 @@
 > - the renderer lets go of its surface when Android takes the window away
 >   (`TerminateWindow`), and draws nothing until there's a new one;
 > - the back gesture and button go to a handler of the app's
->   (`set_back_handler`, in `lib.rs` and `javahelper.rs` too).
+>   (`set_back_handler`, in `lib.rs` and `javahelper.rs` too);
+> - touch moves that waited out a slow frame are dispatched as one, or a
+>   swipe's speed comes out far too high and lists fling to their end.
 >
 > Re-apply when upgrading Slint (it must match the `slint` version exactly).
 
