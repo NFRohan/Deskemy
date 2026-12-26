@@ -108,6 +108,15 @@ i-slint-renderer-skia = { path = "patches/i-slint-renderer-skia" }
 # Android only: see patches/i-slint-backend-android-activity/README.md.
 i-slint-backend-android-activity = { path = "patches/i-slint-backend-android-activity" }
 
+# Debug and test builds: line numbers for a backtrace, not everything a debugger
+# could ask. Slint turns the UI into some 200,000 lines of Rust, whose full debug
+# info is over a gigabyte to write on every build.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # scripts/build-apk.sh --dev: quick to build, quick enough to use.
 [profile.android-dev]
 inherits = "dev"
