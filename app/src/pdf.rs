@@ -95,10 +95,71 @@ pub fn next_zoom(zoom: f32, direction: i32) -> f32 {
     }
 }
 
-/// How far down to scroll once the pages grow by `by`, for what's `y` down the
-/// view to stay there.
-fn pinched_top(top: f32, y: f32, by: f32) -> f32 {
-    ((top + y - PADDING) * by + PADDING - y).max(0.0)
+/// The most a pinch zooms in; as far out as the buttons go.
+const PINCH_MAX: f32 = 4.0;
+
+/// The viewer's room for the pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Frame {
+    pub width: f32,
+    pub height: f32,
+    /// Beside the pages, at least.
+    pub margin: f32,
+}
+
+impl Frame {
+    /// The left edge of pages this wide, and the width of it all.
+    fn across(&self, page_width: f32) -> (f32, f32) {
+        let all = self.width.max(page_width + 2.0 * self.margin);
+        ((all - page_width) / 2.0, all)
+    }
+}
+
+/// A spot on a page, in page widths and heights from its top left (beyond 0
+/// to 1 beside it), so it's the same spot at any zoom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spot {
+    page: usize,
+    x: f32,
+    y: f32,
+}
+
+/// The spot shown at `at` in the view, scrolled to `scroll` (both x, y).
+fn spot_at(aspects: &[f32], page_width: f32, frame: Frame, scroll: (f32, f32), at: (f32, f32)) -> Option<Spot> {
+    let pages = layout(aspects, page_width);
+    let y = scroll.1 + at.1;
+    let page = pages.iter().rposition(|&(top, _)| top - SPACING / 2.0 <= y).unwrap_or(0);
+    let &(top, height) = pages.get(page)?;
+    let (left, _) = frame.across(page_width);
+    Some(Spot { page, x: (scroll.0 + at.0 - left) / page_width, y: (y - top) / height.max(1.0) })
+}
+
+/// Where to scroll for `spot` to be at `at` in the view, within the pages.
+fn scroll_for(aspects: &[f32], page_width: f32, frame: Frame, spot: Spot, at: (f32, f32)) -> (f32, f32) {
+    let pages = layout(aspects, page_width);
+    let (Some(&(top, height)), Some(last)) = (pages.get(spot.page), pages.last()) else { return (0.0, 0.0) };
+    let (left, all) = frame.across(page_width);
+    let end = last.0 + last.1 + PADDING;
+    (
+        (left + spot.x * page_width - at.0).clamp(0.0, (all - frame.width).max(0.0)),
+        (top + spot.y * height - at.1).clamp(0.0, (end - frame.height).max(0.0)),
+    )
+}
+
+/// How many times as far apart two fingers are, from what Slint makes of it.
+/// It adds up a touch screen's changes as if each were a factor on the last
+/// (1.18: `TouchState` sends differences, `ScaleRotateGestureHandler`
+/// multiplies by 1 + each), so twice as far apart comes out as e, not 2. A
+/// Mac's trackpad does send factors.
+fn spread(scale: f32) -> f32 {
+    if cfg!(target_os = "macos") { scale } else { (1.0 + scale.max(0.05).ln()).max(0.05) }
+}
+
+/// Two fingers on the pages: the spot first under them stays there.
+#[derive(Clone, Copy)]
+struct Pinch {
+    spot: Spot,
+    zoom: f32,
 }
 
 /// Where a link on a page goes.
@@ -161,6 +222,9 @@ struct State {
     shown: HashSet<usize>,
     /// The view: top, height, page width.
     view: (f32, f32, f32),
+    frame: Frame,
+    /// While two fingers are on the pages.
+    pinch: Option<Pinch>,
 }
 
 /// Where a resource was opened: ticking it off in the viewer goes back there,
@@ -236,7 +300,7 @@ impl Viewer {
             playback.invoke_pause();
             if playback.get_mini() {
                 playback.invoke_toggle_mini();
-            } else if playback.get_fullscreen() {
+            } else if playback.get_fullscreen() && !cfg!(target_os = "android") {
                 playback.invoke_toggle_fullscreen();
             }
             if playback.get_open_menu() != "exercise" {
@@ -247,7 +311,7 @@ impl Viewer {
         let generation = {
             let mut state = self.state.borrow_mut();
             let generation = state.generation + 1;
-            *state = State { generation, path: path.to_string(), view: state.view, ..State::default() };
+            *state = State { generation, path: path.to_string(), view: state.view, frame: state.frame, ..State::default() };
             generation
         };
         {
@@ -264,6 +328,7 @@ impl Viewer {
         pdf.set_pages(crate::course_panel::model(Vec::new()));
         pdf.set_current(1);
         pdf.set_zoom(1.0);
+        pdf.set_scroll_x(0.0);
         pdf.set_scroll_y(0.0);
         pdf.set_error("".into());
         pdf.set_resource("".into());
@@ -309,20 +374,83 @@ impl Viewer {
         if (new - old).abs() < 0.001 {
             return;
         }
-        // Keep the same spot in view: scale the scroll position with the pages.
-        let top = -pdf.get_scroll_y();
-        let at = (top - PADDING).max(0.0) * new / old + PADDING;
-        pdf.set_zoom(new);
-        pdf.set_scroll_y(-(if top <= PADDING { top } else { at }));
+        // What's in the middle stays there; from the very top, the top does.
+        let frame = self.state.borrow().frame;
+        let y = if -pdf.get_scroll_y() <= PADDING { 0.0 } else { frame.height / 2.0 };
+        let at = (frame.width / 2.0, y);
+        if let Some(spot) = self.spot(ui, at) {
+            self.zoom_at(ui, new, spot, at);
+        }
     }
 
-    /// Pinched to `zoom`: what's `y` down the view stays there.
-    pub fn zoom_to(&self, ui: &AppWindow, zoom: f32, y: f32) {
+    /// The spot at `at` in the view now.
+    fn spot(&self, ui: &AppWindow, at: (f32, f32)) -> Option<Spot> {
         let pdf = ui.global::<Pdf>();
-        let old = pdf.get_zoom();
-        let new = zoom.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
-        pdf.set_zoom(new);
-        pdf.set_scroll_y(-pinched_top(-pdf.get_scroll_y(), y, new / old));
+        let state = self.state.borrow();
+        spot_at(&state.aspects, state.view.2, state.frame, (-pdf.get_scroll_x(), -pdf.get_scroll_y()), at)
+    }
+
+    /// Zoom to `zoom` with `spot` at `at` in the view.
+    fn zoom_at(&self, ui: &AppWindow, zoom: f32, spot: Spot, at: (f32, f32)) {
+        let pdf = ui.global::<Pdf>();
+        let mut state = self.state.borrow_mut();
+        let page_width = state.view.2 * zoom / pdf.get_zoom();
+        let (x, y) = scroll_for(&state.aspects, page_width, state.frame, spot, at);
+        state.view = (y, state.frame.height, page_width);
+        drop(state);
+        pdf.set_zoom(zoom);
+        pdf.set_scroll_x(-x);
+        pdf.set_scroll_y(-y);
+    }
+
+    /// Two fingers came down, their middle at `at` in the view.
+    pub fn pinch_start(&self, ui: &AppWindow, at: (f32, f32)) {
+        let pinch = self.spot(ui, at).map(|spot| Pinch { spot, zoom: ui.global::<Pdf>().get_zoom() });
+        let mut state = self.state.borrow_mut();
+        state.pinch = pinch;
+        // Nothing sharper swaps in meanwhile: it's asked for again after.
+        for (page, _) in self.shared.work().renders.drain(..) {
+            state.requested.remove(&page);
+        }
+    }
+
+    /// They moved: `scale` times as far apart as at first, their middle at
+    /// `at`. The pages are only stretched meanwhile; the view says when it's
+    /// over (`viewport`), and they're rendered at their new size.
+    pub fn pinch_move(&self, ui: &AppWindow, scale: f32, at: (f32, f32)) {
+        let Some(pinch) = self.state.borrow().pinch else { return };
+        let scale = spread(scale);
+        self.zoom_at(ui, (pinch.zoom * scale).clamp(ZOOMS[0], PINCH_MAX), pinch.spot, at);
+        self.fill_in(ui);
+    }
+
+    /// Double-tapped at `at`: in on that spot, or back to the fitted width.
+    pub fn zoom_toggle(&self, ui: &AppWindow, at: (f32, f32)) {
+        let zoom = if (ui.global::<Pdf>().get_zoom() - 1.0).abs() < 0.01 { 2.0 } else { 1.0 };
+        if let Some(spot) = self.spot(ui, at) {
+            self.zoom_at(ui, zoom, spot, at);
+        }
+    }
+
+    /// Mid-pinch, pages coming into view that were never rendered: quickly, at
+    /// the fitted width. The others keep what they have.
+    fn fill_in(&self, ui: &AppWindow) {
+        let mut state = self.state.borrow_mut();
+        let (top, height, width) = state.view;
+        let Some((first, last, _)) = in_view(&layout(&state.aspects, width), top, height) else { return };
+        let fitted = render_width(width / ui.global::<Pdf>().get_zoom(), ui.window().scale_factor());
+        let mut work = self.shared.work();
+        if work.generation != state.generation {
+            return;
+        }
+        for page in first..=last {
+            if !state.shown.contains(&page) && !state.requested.contains_key(&page) {
+                work.renders.push_back((page, fitted));
+                state.requested.insert(page, fitted);
+            }
+        }
+        drop(work);
+        self.shared.wake.notify_one();
     }
 
     /// To the previous or next page's top.
@@ -355,8 +483,12 @@ impl Viewer {
 
     /// The view moved or resized: ask for the pages now in view, and let go
     /// of those far from it.
-    pub fn viewport(&self, ui: &AppWindow, top: f32, height: f32, page_width: f32) {
-        self.state.borrow_mut().view = (top, height, page_width);
+    pub fn viewport(&self, ui: &AppWindow, top: f32, page_width: f32, frame: Frame) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.view = (top, frame.height, page_width);
+            state.frame = frame;
+        }
         self.update(ui);
     }
 
@@ -684,6 +816,24 @@ pub fn sample(ui: &AppWindow, path: &str, page_width: f32) {
     }
 }
 
+/// `sample`, then a pinch once it's laid out, for a snapshot.
+pub fn sample_pinch(ui: &AppWindow, viewer: &std::rc::Rc<Viewer>, path: &str) {
+    use slint::Model;
+    sample(ui, path, 880.0);
+    viewer.state.borrow_mut().aspects = ui.global::<Pdf>().get_pages().iter().map(|p| p.aspect).collect();
+    let (weak, viewer) = (ui.as_weak(), viewer.clone());
+    slint::Timer::single_shot(std::time::Duration::from_millis(3), move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let pdf = ui.global::<Pdf>();
+        let (frame, view) = (viewer.state.borrow().frame, viewer.state.borrow().view);
+        let at = (frame.width / 2.0, frame.height / 2.0);
+        pdf.invoke_pinch_start(at.0, at.1);
+        // (e is twice as far apart: see `spread`.)
+        pdf.invoke_pinch_move(std::f32::consts::E, at.0, at.1);
+        tracing::info!(?frame, ?view, zoom = pdf.get_zoom(), x = pdf.get_scroll_x(), y = pdf.get_scroll_y(), "pinched");
+    });
+}
+
 /// Why a PDF didn't open, for the viewer.
 fn describe(e: &pdfium_render::prelude::PdfiumError) -> String {
     use pdfium_render::prelude::{PdfiumError, PdfiumInternalError};
@@ -809,11 +959,49 @@ mod tests {
 
     #[test]
     fn a_pinch_keeps_its_spot() {
-        assert_eq!(pinched_top(0.0, 300.0, 1.0), 0.0);
-        // 976 px into the pages, 300 down the view: at twice the size it's
-        // 1952 in.
-        assert_eq!(pinched_top(700.0, 300.0, 2.0), 2.0 * (1000.0 - PADDING) + PADDING - 300.0);
-        assert_eq!(pinched_top(10.0, 300.0, 0.5), 0.0, "never above the first page");
+        let aspects = [1.4, 0.7, 1.4, 1.4];
+        let frame = Frame { width: 700.0, height: 1000.0, margin: 12.0 };
+        let (fit, at) = (676.0, (200.0, 640.0));
+        let spot = spot_at(&aspects, fit, frame, (0.0, 1200.0), at).unwrap();
+        assert_eq!(spot.page, 2, "1840 down: past the first two, 1456 in all");
+        for zoom in [1.3, 2.0, 3.7] {
+            let scroll = scroll_for(&aspects, fit * zoom, frame, spot, at);
+            let now = spot_at(&aspects, fit * zoom, frame, scroll, at).unwrap();
+            assert!((now.x - spot.x).abs() < 1e-3 && (now.y - spot.y).abs() < 1e-3, "{zoom}: {now:?}");
+            // The fingers moving together take the page along.
+            let moved = scroll_for(&aspects, fit * zoom, frame, spot, (at.0 - 30.0, at.1 + 50.0));
+            assert!((moved.0 - scroll.0 - 30.0).abs() < 1e-2 && (moved.1 - scroll.1 + 50.0).abs() < 1e-2);
+        }
+        // In and out again: exactly where it was, gaps between the pages and
+        // all.
+        let back = scroll_for(&aspects, fit, frame, spot, at);
+        assert!(back.0.abs() < 1e-3 && (back.1 - 1200.0).abs() < 1e-2, "{back:?}");
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn fingers_twice_as_far_apart_are_twice() {
+        // As Slint adds them up: 60 small steps to twice as far, or half.
+        for (to, near) in [(2.0_f32, 0.02), (0.5, 0.01)] {
+            let step = (to - 1.0) / 60.0;
+            let slints = (0..60).fold(1.0, |s, _| s * (1.0 + step));
+            assert!((spread(slints) - to).abs() < near, "{to}: {}", spread(slints));
+        }
+        assert_eq!(spread(1.0), 1.0);
+    }
+
+    #[test]
+    fn a_pinch_stays_within_the_pages() {
+        let aspects = [1.4, 1.4];
+        let frame = Frame { width: 700.0, height: 1000.0, margin: 12.0 };
+        let spot = spot_at(&aspects, 676.0, frame, (0.0, 0.0), (350.0, 30.0)).unwrap();
+        // Zoomed out, the pages are narrower than the view: centred, at the top.
+        assert_eq!(scroll_for(&aspects, 338.0, frame, spot, (350.0, 500.0)), (0.0, 0.0));
+        assert_eq!(scroll_for(&aspects, 1352.0, frame, spot, (900.0, 900.0)), (0.0, 0.0));
+        let (x, y) = scroll_for(&aspects, 1352.0, frame, Spot { page: 1, x: 1.0, y: 1.0 }, (0.0, 0.0));
+        let end = layout(&aspects, 1352.0)[1];
+        assert_eq!((x, y), (1376.0 - 700.0, end.0 + end.1 + PADDING - 1000.0));
+        assert!(spot_at(&[], 676.0, frame, (0.0, 0.0), (0.0, 0.0)).is_none());
     }
 
     #[test]

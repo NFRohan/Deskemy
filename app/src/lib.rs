@@ -198,6 +198,13 @@ fn start(
             let width = std::env::var("DESKEMY_SNAPSHOT_WIDTH").ok().and_then(|w| w.parse::<f32>().ok()).unwrap_or(1280.0);
             pdf::sample(&ui, file, (width - 48.0).clamp(120.0, 880.0));
         }
+        // "pdf-pinch:<file>": the same, then two fingers twice as far apart
+        // in the middle of the view.
+        if let Some(file) = page.as_deref().and_then(|p| p.strip_prefix("pdf-pinch:")) {
+            let viewer = pdf::Viewer::new(db.clone());
+            wire_pdf(&ui, &viewer);
+            pdf::sample_pinch(&ui, &viewer, file);
+        }
         // "files:<folder>": the app's own file browser there (reading it only).
         if let Some(folder) = page.as_deref().and_then(|p| p.strip_prefix("files:")) {
             files::sample(&ui, std::path::Path::new(folder));
@@ -839,9 +846,21 @@ fn wire_pdf(ui: &AppWindow, viewer: &std::rc::Rc<pdf::Viewer>) {
         }
     });
     let (v, weak) = (viewer.clone(), ui.as_weak());
-    pdf.on_zoom_to(move |zoom, y| {
+    pdf.on_zoom_toggle(move |x, y| {
         if let Some(ui) = weak.upgrade() {
-            v.zoom_to(&ui, zoom, y);
+            v.zoom_toggle(&ui, (x, y));
+        }
+    });
+    let (v, weak) = (viewer.clone(), ui.as_weak());
+    pdf.on_pinch_start(move |x, y| {
+        if let Some(ui) = weak.upgrade() {
+            v.pinch_start(&ui, (x, y));
+        }
+    });
+    let (v, weak) = (viewer.clone(), ui.as_weak());
+    pdf.on_pinch_move(move |scale, x, y| {
+        if let Some(ui) = weak.upgrade() {
+            v.pinch_move(&ui, scale, (x, y));
         }
     });
     let (v, weak) = (viewer.clone(), ui.as_weak());
@@ -857,9 +876,9 @@ fn wire_pdf(ui: &AppWindow, viewer: &std::rc::Rc<pdf::Viewer>) {
         }
     });
     let (v, weak) = (viewer.clone(), ui.as_weak());
-    pdf.on_viewport(move |top, height, width| {
+    pdf.on_viewport(move |top, page_width, width, height, margin| {
         if let Some(ui) = weak.upgrade() {
-            v.viewport(&ui, top, height, width);
+            v.viewport(&ui, top, page_width, pdf::Frame { width, height, margin });
         }
     });
 }
