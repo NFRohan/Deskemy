@@ -20,6 +20,7 @@ export global Prefs {
     in property <string> goal-label;
     in property <bool> autoplay;
     in property <bool> autohide;
+    in property <bool> click-to-pause;
     in property <bool> clean-titles;
     in property <bool> auto-rescan;
     in property <bool> resources-inline;
@@ -389,6 +390,17 @@ export component SettingsPage inherits Flickable {
                             label: "Auto-hide controls in fullscreen";
                             checked: Prefs.autohide;
                             toggled => { Prefs.set("autohide", Prefs.autohide ? "false" : "true"); }
+                        }
+                    }
+                    if !Device.touch: Divider { }
+                    if !Device.touch: Row {
+                        title: "Click the video to pause";
+                        description: "A click on the video pauses it, and another plays it again. A double-click is still fullscreen.";
+                        text-width: root.switch-width;
+                        Switch {
+                            label: "Click the video to pause";
+                            checked: Prefs.click-to-pause;
+                            toggled => { Prefs.set("click-to-pause", Prefs.click-to-pause ? "false" : "true"); }
                         }
                     }
                     if !Device.touch: Divider { }

@@ -130,6 +130,9 @@ export global Playback {
     in property <bool> mini-native-drag;
     /// Settings' "Auto-hide controls in fullscreen".
     in property <bool> autohide-fullscreen;
+    /// Settings' "Click the video to pause" (not on touch: a tap there shows
+    /// the controls).
+    in property <bool> click-to-pause;
     in property <bool> has-previous;
     in property <bool> has-next;
     in property <string> speed-label: "1×";
@@ -778,6 +781,9 @@ export component PlayerOverlay inherits Rectangle {
     }
     property <string> menu: Playback.open-menu;
     changed menu => {
+        // A click that closed a menu isn't the first half of a double-click
+        // that paused.
+        root.click-paused = false;
         // Not when the mini player is taking over (entering it closes the
         // menu): focus would go to this overlay as it's removed, and the
         // mini player's keys (T) would reach nothing.
@@ -834,8 +840,41 @@ export component PlayerOverlay inherits Rectangle {
         triggered => { self.running = false; }
     }
 
+    /// A click on the picture, with "Click the video to pause" on. It waits a
+    /// moment for a second one, so a double-click (fullscreen) doesn't pause
+    /// too; that may still come after it (the system allows it longer), and
+    /// then takes it back.
+    property <bool> click-paused;
+    function click() {
+        if click-pause.running {
+            click-pause.running = false;
+            root.click-paused = false;
+        } else {
+            click-pause.running = true;
+        }
+    }
+    function double-click() {
+        if click-pause.running {
+            click-pause.running = false;
+            if root.click-paused {
+                Playback.toggle-pause();
+            }
+        }
+        root.click-paused = false;
+        Playback.toggle-fullscreen();
+    }
+    click-pause := Timer {
+        interval: 250ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.click-paused = true;
+            Playback.toggle-pause();
+        }
+    }
+
     idle := Timer {
-        interval: Device.touch ? 4s : 2.5s;
+        interval: Device.touch ? 3.2s : 2s;
         running: root.controls-shown && root.may-hide && !root.pinned;
         triggered => {
             // In case it was re-armed anyway: never hide over an open menu.
@@ -866,10 +905,9 @@ export component PlayerOverlay inherits Rectangle {
             }
         }
 
-        // Below the controls. A click on the picture only closes an open menu
-        // — it doesn't pause, so a double-click (fullscreen) can't also
-        // toggle pause twice. (Pointer movement anywhere wakes the controls —
-        // see `hover-area`.)
+        // Below the controls. A click on the picture closes an open menu, or
+        // else pauses if that's wanted (`click`). (Pointer movement anywhere
+        // wakes the controls — see `hover-area`.)
         picture := TouchArea {
             mouse-cursor: root.shown ? MouseCursor.default : MouseCursor.none;
             moved => {
@@ -884,6 +922,8 @@ export component PlayerOverlay inherits Rectangle {
                 }
                 if Playback.open-menu != "" {
                     Playback.open-menu = "";
+                } else if Playback.click-to-pause {
+                    root.click();
                 }
                 root.wake();
             }
@@ -891,7 +931,7 @@ export component PlayerOverlay inherits Rectangle {
             // main.rs's wire_mouse_back.)
             double-clicked => {
                 if !Device.touch {
-                    Playback.toggle-fullscreen();
+                    root.double-click();
                 }
             }
         }

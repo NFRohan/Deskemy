@@ -262,7 +262,7 @@ one users get.
    - The corrupt file is flagged. Import.
 2. [ ] Library shows the card with its cover, duration and "N Lectures · Not started".
 3. [ ] Course page → **Start Course**. The first lecture plays with sound.
-   - The control bar shows; it auto-hides after about 2.5 s and comes back when you move the mouse.
+   - The control bar shows; it auto-hides after about 2 s and comes back when you move the mouse.
 4. [ ] Seek with J/L and ←/→. Change the speed. Pick a subtitle track. Set the volume.
 5. [ ] Watch about 30 s, then **Back**.
    - The library's "Continue Watching" shows this course.
@@ -344,6 +344,7 @@ one users get.
 - [ ] Default speed:
   - Changing it in Settings applies to a course with no saved speed.
   - A course's own saved speed wins until "Use default".
+- [ ] "Click the video to pause" on: a click on the video pauses, another plays; a double-click, quick or slow, only goes fullscreen; a click that closes a menu doesn't pause. Off: a click does nothing.
 - [ ] Fullscreen (F, double-click):
   - controls stay up unless "Auto-hide controls in fullscreen" is on
   - the wall clock shows

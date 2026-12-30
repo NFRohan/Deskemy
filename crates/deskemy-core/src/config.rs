@@ -26,6 +26,9 @@ pub struct AppConfig {
     /// Auto-hide the player controls (and cursor) in fullscreen after a few
     /// seconds of no mouse movement, VLC-style. Off by default (controls stay).
     pub autohide_controls: bool,
+    /// A click on the video pauses or resumes it. Off by default (a click does
+    /// nothing; a double-click is fullscreen either way).
+    pub click_to_pause: bool,
     /// Show each lecture's resources (exercise PDFs, notes) right under it in
     /// the curriculum, rather than only in a separate list. On by default.
     pub resources_inline: bool,
@@ -62,6 +65,7 @@ impl Default for AppConfig {
             auto_rescan: false,
             clean_titles: true,
             autohide_controls: false,
+            click_to_pause: false,
             resources_inline: true,
             pause_at_resources: false,
             resources_lead_secs: 0,

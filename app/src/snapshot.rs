@@ -356,3 +356,76 @@ pub fn save(window: &MinimalSoftwareWindow, path: &Path) -> Result<(), String> {
         .and_then(|mut writer| writer.write_image_data(&bytes))
         .map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AppWindow, Playback};
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::ComponentHandle;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    /// Clicks on the video, in a real (offscreen) window: with the setting on,
+    /// one pauses; a double-click, quick or slow, only goes fullscreen.
+    #[test]
+    fn a_click_pauses_and_a_double_click_does_not() {
+        let window = install(1280, 720).unwrap();
+        let ui = AppWindow::new().unwrap();
+        ui.show().unwrap();
+        ui.set_playing(true);
+        let playback = ui.global::<Playback>();
+        let count = |on: fn(&Playback, Rc<Cell<i32>>)| {
+            let n = Rc::new(Cell::new(0));
+            on(&playback, n.clone());
+            n
+        };
+        let pauses = count(|p, n| p.on_toggle_pause(move || n.set(n.get() + 1)));
+        let fullscreens = count(|p, n| p.on_toggle_fullscreen(move || n.set(n.get() + 1)));
+        let wait = |ms: u64| {
+            let end = std::time::Instant::now() + Duration::from_millis(ms);
+            while std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+                slint::platform::update_timers_and_animations();
+            }
+        };
+        let click = || {
+            let position = slint::LogicalPosition::new(640.0, 300.0);
+            let button = PointerEventButton::Left;
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        };
+        // (how often it paused or resumed, how often it went fullscreen), once settled.
+        let seen = || {
+            wait(600);
+            (pauses.take(), fullscreens.take())
+        };
+        wait(50);
+
+        click();
+        assert_eq!(seen(), (0, 0), "off: a click does nothing");
+        click();
+        click();
+        assert_eq!(seen(), (0, 1), "off: a double-click is fullscreen");
+
+        playback.set_click_to_pause(true);
+        click();
+        assert_eq!(seen(), (1, 0), "a click pauses");
+        click();
+        wait(60);
+        click();
+        assert_eq!(seen(), (0, 1), "a quick double-click doesn't");
+        click();
+        wait(350);
+        assert_eq!(pauses.get(), 1);
+        click();
+        assert_eq!(seen(), (2, 1), "a slow one takes its pause back");
+
+        playback.set_open_menu("speed".into());
+        wait(20);
+        click();
+        assert_eq!(playback.get_open_menu(), "", "a click closes an open menu");
+        assert_eq!(seen(), (0, 0), "and does nothing else");
+    }
+}

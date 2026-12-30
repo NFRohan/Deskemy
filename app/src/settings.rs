@@ -67,6 +67,7 @@ pub fn apply(config: &mut AppConfig, key: &str, value: &str) -> bool {
         },
         "autoplay" => config.autoplay_next = on,
         "autohide" => config.autohide_controls = on,
+        "click-to-pause" => config.click_to_pause = on,
         "clean-titles" => config.clean_titles = on,
         "auto-rescan" => config.auto_rescan = on,
         "resources-inline" => config.resources_inline = on,
@@ -323,6 +324,7 @@ impl SettingsPage {
         let c = lock(&self.config).clone();
         ui.global::<Theme>().set_mode(c.theme.as_str().into());
         ui.global::<Playback>().set_autohide_fullscreen(c.autohide_controls);
+        ui.global::<Playback>().set_click_to_pause(c.click_to_pause);
 
         let prefs = ui.global::<Prefs>();
         let options = |items: Vec<(String, String)>| {
@@ -342,6 +344,7 @@ impl SettingsPage {
         prefs.set_goal_label(goal_label(c.daily_goal_minutes).into());
         prefs.set_autoplay(c.autoplay_next);
         prefs.set_autohide(c.autohide_controls);
+        prefs.set_click_to_pause(c.click_to_pause);
         prefs.set_clean_titles(c.clean_titles);
         prefs.set_auto_rescan(c.auto_rescan);
         prefs.set_resources_inline(c.resources_inline);
@@ -394,6 +397,9 @@ mod tests {
         assert!(apply(&mut c, "goal", "45"));
         assert!(apply(&mut c, "autoplay", "false"));
         assert!(apply(&mut c, "autohide", "true"));
+        assert!(!c.click_to_pause, "off by default");
+        assert!(apply(&mut c, "click-to-pause", "true"));
+        assert!(c.click_to_pause);
         assert!(apply(&mut c, "resources-inline", "false"));
         assert!(apply(&mut c, "pause-at-resources", "true"));
         assert!(!c.resources_inline && c.pause_at_resources);
